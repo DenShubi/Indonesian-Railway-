@@ -10,8 +10,9 @@ the island's OSM rail graph and shared by every run that prints the pair:
   data/gapeka/run_segments.json  {"<run no>": ["A>B", "B>C", ...]}, in printed order
 
 The graph is one for the whole island, from data/osm/java/rail.geojson: way
-geometry, way endpoints closer than STITCH joined, and each piece of track the
-rest cannot reach bridged to it at their closest approach, up to BRIDGE. A
+geometry less the high-speed line, any two nodes closer than STITCH joined, and
+each piece of track the rest cannot reach bridged to it at their closest
+approach, up to BRIDGE. A
 station is snapped to its nearest node, and route_between() takes the shortest
 track between two of them. The reverse of a pair is the same track reversed, so
 the two directions never disagree. Each segment is simplified with
@@ -40,7 +41,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 D = ROOT / 'data'
 G = ROOT / 'gtfs'
 
-STITCH = 25.0       # metres: join way endpoints this close
+STITCH = 25.0       # metres: join any two nodes this close, on whatever ways
 # metres: split a way where two consecutive nodes are farther apart than this,
 # taking it for a broken way rather than track. OSM maps long straights with few
 # nodes: the island cache has real edges up to 3,631 m (Kandangan-Indro) and
@@ -50,6 +51,12 @@ STITCH = 25.0       # metres: join way endpoints this close
 # the long way round, so no bridge closed the cut, and a 7 km hop routed 653 km.
 MAXJUMP = 5000.0
 BRIDGE = 6000.0     # metres: span a hole in the OSM data between components
+# Ways left out of the graph, by a part of their name. The Jakarta-Bandung
+# high-speed line is standard gauge and carries no train GAPEKA prints, but OSM
+# tags it railway=rail like KAI's metre-gauge track and the cache keeps no gauge,
+# so near Padalarang STITCH joined the two, 59 m apart, and a route from
+# Padalarang to Sukatani could run 9.6 km down the high-speed line.
+EXCLUDED = ('Kereta Cepat',)
 
 
 def hav(a, b):
@@ -60,11 +67,24 @@ def hav(a, b):
 
 
 def build_graph(rail_path, label):
-    """Rail ways -> connected graph of (lat, lon) nodes."""
+    """Rail ways -> connected graph of (lat, lon) nodes.
+
+    Each way's consecutive nodes are joined, bar a jump over MAXJUMP; ways
+    whose name contains one of EXCLUDED are left out. Then any two nodes closer
+    than STITCH are joined, wherever they are on their ways, not only at way
+    ends: OSM often ends one way beside, rather than on, a node of the next.
+    Last, each piece the trunk cannot reach is bridged to it at their closest
+    approach, up to BRIDGE. Every edge weighs at least its haversine length.
+    """
     gj = json.load(open(rail_path, encoding='utf-8'))
     g = nx.Graph()
+    excluded = 0
     for f in gj['features']:
         if f['geometry']['type'] != 'LineString':
+            continue
+        name = (f.get('properties') or {}).get('name') or ''
+        if any(part in name for part in EXCLUDED):
+            excluded += 1
             continue
         pts = [(round(la, 6), round(lo, 6)) for lo, la in f['geometry']['coordinates']]
         if len(pts) < 2:
@@ -99,7 +119,8 @@ def build_graph(rail_path, label):
 
     comps = sorted(nx.connected_components(g), key=len, reverse=True)
     print(f'  {label}: {g.number_of_nodes()} nodes, {g.number_of_edges()} edges '
-          f'({added} stitched), {len(comps)} components', file=sys.stderr)
+          f'({added} stitched), {len(comps)} components; {excluded} ways left out '
+          f'by name ({", ".join(EXCLUDED)})', file=sys.stderr)
 
     # Attach every island to the trunk at its closest approach. OpenStreetMap maps
     # some lines in disconnected pieces, and without this a trip gives up on the

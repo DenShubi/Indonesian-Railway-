@@ -216,3 +216,17 @@ def test_each_segment_counts_its_km_from_its_own_start(outputs):
         assert pts[0][3] == 0.0 and len(pts) >= 2, key
         km = length_m([p[1:3] for p in pts]) / 1000
         assert pts[-1][3] == pytest.approx(km, abs=0.002), key
+
+
+def test_the_high_speed_line_is_left_out_of_the_graph(tmp_path):
+    # Near Padalarang KAI's track and the Jakarta-Bandung high-speed line pass
+    # within STITCH of each other, and Padalarang - Sukatani ran 9.6 km on it.
+    path = tmp_path / 'rail.geojson'
+    path.write_text(json.dumps({'features': [
+        {'properties': {'name': 'Jalur Kereta Api Bogor\u2013Padalarang'},
+         'geometry': {'type': 'LineString', 'coordinates': [(107.0, -6.8), (107.01, -6.8)]}},
+        {'properties': {'name': 'Jalur Kereta Cepat Jakarta\u2013Bandung'},
+         'geometry': {'type': 'LineString', 'coordinates': [(107.01, -6.8001), (107.1, -6.8)]}},
+    ]}))
+    g, _, _ = build_graph(path, 'test')
+    assert set(g.nodes()) == {(-6.8, 107.0), (-6.8, 107.01)}
