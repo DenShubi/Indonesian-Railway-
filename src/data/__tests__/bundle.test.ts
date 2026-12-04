@@ -199,6 +199,12 @@ describe('the network', () => {
     ).not.toThrow();
   });
 
+  it('rejects a route whose category has no colour', () => {
+    const b = bundleOf([EXPRESS()]);
+    delete b.categories['Argo'];
+    expect(() => validate(b)).toThrow(/category Argo has no colour/);
+  });
+
   it('rejects a trip naming a segment the bundle lacks', () => {
     const broken: Bundle = bundleOf([trip('8', ['A>Q'], [[0, 0, 0, 'A', STOP], [60, 60, 1, 'Q', PASS]])]);
     expect(() => validate(broken)).toThrow(/unknown segment A>Q/);

@@ -45,7 +45,7 @@ export function createMap(container: HTMLElement, bbox: Bbox): MapLibreMap {
  * The ground: a near-monochrome base, the way Mini Tokyo 3D desaturates its map so
  * the only saturated colour on screen belongs to the railway.
  */
-const GROUND = {
+export const GROUND = {
   land: '#e8e9eb',
   landAlt: '#e3e4e7',
   water: '#c4d1db',

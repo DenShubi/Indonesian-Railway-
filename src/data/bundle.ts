@@ -8,6 +8,7 @@
  *   trips    { n: run number (unique), r: route_id, h: headsign, c: category,
  *              o: operator, f: FAKULTATIF, g: segment keys, k: keyframes }
  *   routes   { name, color, c: category, g: region id or "" }
+ *   categories { category: color }: the island view's track colour per category
  *   keyframe [arrival_s, departure_s, distance_km, stop_code, flags]
  *
  * Each piece of track is stored once, as a segment between two consecutive
@@ -107,6 +108,8 @@ export interface BundleTrip {
 export interface Bundle {
   regions: BundleRegion[];
   routes: Record<RouteId, BundleRoute>;
+  /** Category -> #rrggbb: the colour the island view draws its track in. */
+  categories: Record<string, string>;
   stops: Record<StopCode, BundleStop>;
   segments: Record<SegmentKey, BundleShape>;
   trips: BundleTrip[];
@@ -172,10 +175,13 @@ export async function loadBundle(url: string): Promise<Bundle> {
 }
 
 export function validate(b: Bundle): void {
-  for (const key of ['regions', 'routes', 'stops', 'segments', 'trips'] as const) {
+  for (const key of ['regions', 'routes', 'categories', 'stops', 'segments', 'trips'] as const) {
     if (!b[key]) throw new Error(`bundle is missing "${key}"`);
   }
   if (!Array.isArray(b.trips) || b.trips.length === 0) throw new Error('bundle has no trips');
+  for (const [id, route] of Object.entries(b.routes)) {
+    if (!b.categories[route.c]) throw new Error(`route ${id}: category ${route.c} has no colour`);
+  }
   for (const [key, seg] of Object.entries(b.segments)) {
     if (seg.c.length < 2 || seg.c.length !== seg.d.length) {
       throw new Error(`segment ${key}: ${seg.c.length} points against ${seg.d.length} distances`);

@@ -125,7 +125,7 @@ async function boot(): Promise<void> {
     for (const id of regionRoutes()) visible.add(id);
     panel.refresh();
     if (layersReady) {
-      setVisibleRoutes(map, visible);
+      setVisibleRoutes(map, net.bundle, visible);
       setVisibleStationRegions(map, new Set(region.current ? [region.current] : []));
     }
     clearSelection();
@@ -142,7 +142,7 @@ async function boot(): Promise<void> {
       applyRegion(true);
     },
     () => {
-      if (layersReady) setVisibleRoutes(map, visible);
+      if (layersReady) setVisibleRoutes(map, net.bundle, visible);
     },
   );
   for (const id of regionRoutes()) visible.add(id);
@@ -152,11 +152,10 @@ async function boot(): Promise<void> {
   map.on('load', () => {
     flattenBasemap(map);
     tuneBuildings(map);
-    addTrackLayers(map, net.bundle);
+    addTrackLayers(map, net.bundle, visible);
     addStationLayers(map, net);
     map.addLayer(trainLayer);
     enableStationHover(map);
-    setVisibleRoutes(map, visible);
     setVisibleStationRegions(map, new Set(region.current ? [region.current] : []));
     layersReady = true;
     loadingEl.remove();

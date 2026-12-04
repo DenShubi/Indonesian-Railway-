@@ -63,6 +63,7 @@ export function bundleOf(trips: BundleTrip[]): Bundle {
       R: { name: 'Route', color: '#123456', c: 'Argo', g: '' },
       L: { name: 'Line', color: '#654321', c: 'Commuter Line', g: 'surabaya' },
     },
+    categories: { Argo: '#c04442', 'Commuter Line': '#2378c2', Barang: '#73787f' },
     stops: {
       A: { n: 'Alpha', y: 0.001, x: 0, g: '' },
       B: { n: 'Bravo', y: 0.001, x: 0.0898, g: '' },
