@@ -1,11 +1,26 @@
 """Check the published GTFS feed, data/gtfs_java.zip: fail on what is broken.
 
-Fails, exit 1, on what is structurally wrong: a missing file or column, a
-duplicate id, a reference to an unknown agency, route, service, shape, trip
-or stop, a trip with no stop times (or one), a stop sequence out of order, a
-time going backwards or one GTFS cannot read, a distance going backwards, or a
-stop outside the island. "The island" is the `java` bounding box in
+Fails, exit 1, on what is structurally wrong: a missing file or column,
+header-only files included; a required file with no rows; a required field
+left empty; a duplicate id; a reference to an unknown agency, route, service,
+shape, trip or stop; a route with no trips, or a trip with no stop times (or
+one); a calendar day that is not 0 or 1, or a bad date; a feed_info.txt
+that is not one row; a stop sequence out of order; a time going backwards or
+one GTFS cannot read; a distance going backwards or past its shape's end; or
+a stop outside the island. "The island" is the `java` bounding box in
 data/regions.json, the one the OSM fetch covers.
+
+This checks this feed's own form, which is stricter than GTFS, and it says
+so rather than pass as a general validator. GTFS lets a stop time leave its
+times empty where timepoint is 0, and lets stop_times.txt list a trip's rows
+in any order, consumers sorting by stop_sequence; it makes shapes.txt,
+shape_dist_traveled, timepoint and feed_info.txt optional. build_gtfs.py
+writes all of them, every row with a time - an estimated one marked
+timepoint 0, never a blank - and every trip's rows in sequence, because the
+visualizer and simple consumers read times and order straight from the file.
+A blank time or a row out of place here is a regression in build_gtfs.py,
+which a general validator would let through, so this one fails on it. Run a
+general validator (MobilityData's, say) for what GTFS itself requires.
 
 Reports, without failing, how fast the trains have to go. Between each two
 consecutive rows with printed times (timepoint 1), the speed is the km along
@@ -43,7 +58,11 @@ REQUIRED = {
                      'saturday', 'sunday', 'start_date', 'end_date'],
     'shapes.txt': ['shape_id', 'shape_pt_lat', 'shape_pt_lon', 'shape_pt_sequence',
                    'shape_dist_traveled'],
+    'feed_info.txt': ['feed_publisher_name', 'feed_publisher_url', 'feed_lang'],
 }
+# Every REQUIRED field must hold something in every row: this feed leaves none
+# empty, though GTFS would allow an empty time where timepoint is 0.
+DAYS = ('monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday')
 TIME = re.compile(r'^(\d{2,}):([0-5]\d):([0-5]\d)$')
 DATE = re.compile(r'^\d{8}$')
 ROUTE_TYPES = {'0', '1', '2', '3', '4', '5', '6', '7', '11', '12'}
@@ -74,14 +93,30 @@ def _float(value: str) -> float | None:
         return None
 
 
-def check_feed(feed: dict[str, list[dict]], bbox) -> list[str]:
-    """Every structural error in `feed`, {file name: rows as csv.DictReader gives}."""
+def check_feed(feed: dict[str, list[dict]], bbox, headers: dict | None = None) -> list[str]:
+    """Every structural error in `feed`, {file name: rows as csv.DictReader gives}.
+
+    `headers` is each file's header, as read_feed() gives it; a file not in it
+    is taken to have its first row's columns, so a file with neither rows nor
+    a header has no columns at all.
+    """
+    headers = headers or {}
     errors = []
     for name, cols in REQUIRED.items():
         if name not in feed:
             errors.append(f'missing file {name}')
-        elif feed[name] and (missing := [c for c in cols if c not in feed[name][0]]):
+            continue
+        header = headers.get(name) or (list(feed[name][0]) if feed[name] else [])
+        if missing := [c for c in cols if c not in header]:
             errors.append(f'{name}: missing columns {", ".join(missing)}')
+        elif not feed[name]:
+            errors.append(f'{name}: no rows')
+    if errors:
+        return errors
+    for name, cols in REQUIRED.items():
+        for i, r in enumerate(feed[name], 2):           # line 1 is the header
+            if empty := [c for c in cols if not (r.get(c) or '').strip()]:
+                errors.append(f'{name} line {i}: empty {", ".join(empty)}')
     if errors:
         return errors
 
@@ -110,6 +145,8 @@ def check_feed(feed: dict[str, list[dict]], bbox) -> list[str]:
             errors.append(f'shape {sid}: distance goes backwards')
 
     for r in feed['routes.txt']:
+        if not (r.get('route_short_name') or r.get('route_long_name')):
+            errors.append(f"route {r['route_id']}: neither a short nor a long name")
         if r['agency_id'] not in agencies:
             errors.append(f"route {r['route_id']}: unknown agency {r['agency_id']}")
         if r['route_type'] not in ROUTE_TYPES:
@@ -119,6 +156,14 @@ def check_feed(feed: dict[str, list[dict]], bbox) -> list[str]:
                 or c['end_date'] < c['start_date']:
             errors.append(f"service {c['service_id']}: bad dates "
                           f"{c['start_date']}-{c['end_date']}")
+        if bad := [d for d in DAYS if c[d] not in ('0', '1')]:
+            errors.append(f"service {c['service_id']}: {', '.join(bad)} not 0 or 1")
+    if len(feed['feed_info.txt']) != 1:
+        errors.append(f"feed_info.txt: {len(feed['feed_info.txt'])} rows, not one")
+    for f in feed['feed_info.txt']:
+        for col in ('feed_start_date', 'feed_end_date'):
+            if f.get(col) and not DATE.match(f[col]):
+                errors.append(f'feed_info.txt: bad {col} {f[col]}')
     shape_of = {}
     for t in feed['trips.txt']:
         for col, known in (('route_id', routes), ('service_id', services),
@@ -126,6 +171,8 @@ def check_feed(feed: dict[str, list[dict]], bbox) -> list[str]:
             if t[col] not in known:
                 errors.append(f"trip {t['trip_id']}: unknown {col} {t[col]}")
         shape_of[t['trip_id']] = t['shape_id']
+    served = {t['route_id'] for t in feed['trips.txt']}
+    errors.extend(f'route {rid}: no trips' for rid in sorted(routes - served))
 
     coords = []
     for s in feed['stops.txt']:
@@ -219,10 +266,16 @@ def stretches(stop_times: list[dict], limits: dict | None = None) -> list[tuple]
     return out
 
 
-def read_feed(path: pathlib.Path) -> dict[str, list[dict]]:
+def read_feed(path: pathlib.Path) -> tuple[dict[str, list[dict]], dict[str, list[str]]]:
+    """({file name: rows}, {file name: header}) of every .txt file in the zip."""
+    feed, headers = {}, {}
     with zipfile.ZipFile(path) as z:
-        return {name: list(csv.DictReader(io.TextIOWrapper(z.open(name), 'utf-8')))
-                for name in z.namelist() if name.endswith('.txt')}
+        for name in z.namelist():
+            if name.endswith('.txt'):
+                reader = csv.DictReader(io.TextIOWrapper(z.open(name), 'utf-8'))
+                feed[name] = list(reader)
+                headers[name] = list(reader.fieldnames or [])
+    return feed, headers
 
 
 def island_bbox() -> list[float]:
@@ -234,8 +287,8 @@ def main() -> None:
     if not ZIP.exists():
         raise SystemExit(f'{ZIP} is missing; build it with scripts/build_gtfs.py '
                          'and scripts/package.py')
-    feed = read_feed(ZIP)
-    errors = check_feed(feed, island_bbox())
+    feed, headers = read_feed(ZIP)
+    errors = check_feed(feed, island_bbox(), headers)
     print(f'{ZIP.relative_to(ROOT)}: ' + ', '.join(
         f'{name[:-4]} {len(rows)}' for name, rows in feed.items()))
     if errors:

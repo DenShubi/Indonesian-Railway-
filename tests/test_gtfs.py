@@ -134,7 +134,8 @@ def tiny_feed():
                         'agency_timezone': 'Asia/Jakarta'}],
         'stops.txt': [{'stop_id': c, 'stop_name': c, 'stop_lat': '-7.0', 'stop_lon': lon}
                       for c, lon in (('A', '110.0'), ('B', '110.01'), ('C', '110.02'))],
-        'routes.txt': [{'route_id': 'R', 'agency_id': 'KAI', 'route_type': '2'}],
+        'routes.txt': [{'route_id': 'R', 'agency_id': 'KAI', 'route_type': '2',
+                        'route_long_name': 'Test'}],
         'trips.txt': [{'route_id': 'R', 'service_id': DAILY, 'trip_id': '9', 'shape_id': 's'}],
         'stop_times.txt': [
             {'trip_id': '9', 'arrival_time': a, 'departure_time': d, 'stop_id': c,
@@ -151,6 +152,9 @@ def tiny_feed():
                         'shape_pt_sequence': str(i), 'shape_dist_traveled': km}
                        for i, (lon, km) in enumerate((('110.0', '0.000'), ('110.01', '1.104'),
                                                       ('110.02', '2.208')), 1)],
+        'feed_info.txt': [{'feed_publisher_name': 'x', 'feed_publisher_url': 'https://x',
+                           'feed_lang': 'id', 'feed_start_date': START,
+                           'feed_end_date': END}],
     }
 
 
@@ -191,8 +195,112 @@ def test_an_unknown_stop_fails():
 
 def test_a_trip_with_no_stop_times_fails():
     def empty(feed):
-        feed['stop_times.txt'] = []
-    assert any('no stop times' in e for e in broken(empty))
+        feed['trips.txt'].append({**feed['trips.txt'][0], 'trip_id': '10'})
+    assert broken(empty) == ['trip 10: no stop times']
+
+
+def test_a_feed_with_no_trips_and_no_stop_times_fails():
+    def empty(feed):
+        feed['trips.txt'], feed['stop_times.txt'] = [], []
+    headers = {name: list(rows[0]) for name, rows in tiny_feed().items()}
+    feed = copy.deepcopy(tiny_feed())
+    empty(feed)
+    assert check_feed(feed, island_bbox(), headers) == [
+        'trips.txt: no rows', 'stop_times.txt: no rows']
+
+
+def test_a_header_only_file_is_held_to_its_columns():
+    feed = {**copy.deepcopy(tiny_feed()), 'stop_times.txt': []}
+    errors = check_feed(feed, island_bbox(), {'stop_times.txt': ['trip_id', 'stop_id']})
+    assert errors == ['stop_times.txt: missing columns arrival_time, departure_time, '
+                      'stop_sequence, pickup_type, drop_off_type, shape_dist_traveled, timepoint']
+
+
+def test_a_file_with_neither_rows_nor_header_has_no_columns():
+    feed = {**copy.deepcopy(tiny_feed()), 'calendar.txt': []}
+    assert check_feed(feed, island_bbox())[0].startswith('calendar.txt: missing columns')
+
+
+@pytest.mark.parametrize('name, col', [('stops.txt', 'stop_name'),
+                                       ('agency.txt', 'agency_timezone'),
+                                       ('feed_info.txt', 'feed_publisher_name')])
+def test_an_empty_required_field_fails(name, col):
+    def blank(feed):
+        feed[name][0][col] = ''
+    assert broken(blank) == [f'{name} line 2: empty {col}']
+
+
+def test_a_calendar_day_other_than_0_or_1_fails():
+    def two(feed):
+        feed['calendar.txt'][0]['monday'] = '2'
+    assert broken(two) == [f'service {DAILY}: monday not 0 or 1']
+
+
+def test_feed_info_must_be_there_and_one_row():
+    def gone(feed):
+        del feed['feed_info.txt']
+    assert broken(gone) == ['missing file feed_info.txt']
+
+    def twice(feed):
+        feed['feed_info.txt'].append(feed['feed_info.txt'][0])
+    assert broken(twice) == ['feed_info.txt: 2 rows, not one']
+
+    def bad_date(feed):
+        feed['feed_info.txt'][0]['feed_end_date'] = '2027-11-30'
+    assert broken(bad_date) == ['feed_info.txt: bad feed_end_date 2027-11-30']
+
+
+def test_a_route_with_no_trips_fails():
+    def idle(feed):
+        feed['routes.txt'].append({'route_id': 'R2', 'agency_id': 'KAI', 'route_type': '2',
+                                   'route_long_name': 'Idle'})
+    assert broken(idle) == ['route R2: no trips']
+
+
+def test_a_route_with_no_name_fails():
+    def nameless(feed):
+        feed['routes.txt'][0]['route_long_name'] = ''
+    assert broken(nameless) == ['route R: neither a short nor a long name']
+
+
+def test_a_stop_past_its_shape_s_end_fails():
+    def far(feed):
+        feed['stop_times.txt'][2]['shape_dist_traveled'] = '2.300'
+    assert broken(far) == ["trip 9 seq 3: 2.3 km is past its shape's end, 2.208 km"]
+
+
+def test_a_stop_within_rounding_of_its_shape_s_end_passes():
+    def near(feed):
+        feed['stop_times.txt'][2]['shape_dist_traveled'] = '2.210'
+    assert broken(near) == []
+
+
+def test_an_unknown_trip_in_stop_times_fails():
+    def stray(feed):
+        feed['stop_times.txt'].append({**feed['stop_times.txt'][0], 'trip_id': '99'})
+    assert broken(stray) == ['stop_times: unknown trip 99']
+
+
+@pytest.mark.parametrize('col', ['route_id', 'service_id', 'shape_id'])
+def test_a_trip_with_an_unknown_route_service_or_shape_fails(col):
+    def unknown(feed):
+        feed['trips.txt'][0][col] = 'ZZ'
+    assert f'trip 9: unknown {col} ZZ' in broken(unknown)
+
+
+# This feed's own form, stricter than GTFS (see validate.py's docstring).
+def test_an_estimated_time_left_blank_fails_though_gtfs_allows_it():
+    def blank(feed):
+        st = feed['stop_times.txt'][1]
+        st['timepoint'], st['arrival_time'], st['departure_time'] = '0', '', ''
+    assert broken(blank) == ['stop_times.txt line 3: empty arrival_time, departure_time']
+
+
+def test_a_trip_s_rows_out_of_file_order_fail_though_gtfs_allows_it():
+    def shuffled(feed):
+        st = feed['stop_times.txt']
+        st[1], st[2] = st[2], st[1]
+    assert any('out of order' in e for e in broken(shuffled))
 
 
 def test_a_distance_going_backwards_fails():
