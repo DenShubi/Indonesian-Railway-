@@ -11,6 +11,15 @@ the tables. Everything below fails the build when it fails:
   * every register row with a timetable within GATE (10%) of its own km, with
     every row over REPORT (3%) reported. There is no exceptions list: a row out
     by more is a finding to look into, not to wave through.
+  * every register row's routed km, its runs' lengths along the bundle's
+    track, within ROUTED_GATE (5%) of its own km. This is the check on the
+    geometry as a whole, independent of the tables: a segment routed the long
+    way round where the tables print no km for it fails here, as does one
+    within the segment bounds below but well over them on a run.
+  * every register row's departure and arrival the first and last time its
+    runs print, to the minute.
+  * the register and the timetables covering each other: exactly the four
+    empty-stock moves (UNTIMETABLED) with no run, and every run in a row.
   * every printed time in data/bundle.json equal to timetables.json's, and
     every row's pass and estimated flags those its kind implies.
   * no run printing a station twice. None in 2026 does, and measuring a run,
@@ -93,6 +102,15 @@ D = ROOT / 'data'
 # REPORT is reported. Both are fractions of the register's km.
 GATE = 0.10
 REPORT = 0.03
+# A register row whose runs' routed km is more than ROUTED_GATE from its own km
+# fails. Measured before choosing it: 1,809 of the 1,811 rows are within 3%,
+# 5502 is +3.1%, and 5505-5506, whose km the register itself prints 3.097 short
+# (see test_verify), is +4.2%.
+ROUTED_GATE = 0.05
+# The register rows with no timetable: the four empty-stock moves round
+# Sidotopo, Barang Dinas, which no passenger rides and nobody draws.
+UNTIMETABLED = ('R951', 'R952', 'R953', 'R954')
+DAY = 86400
 # The register prints km to the metre, so a row within half a metre agrees.
 EXACT = 0.0005
 # The bundle rounds a segment's km to the metre; allow that and a little more.
@@ -448,6 +466,65 @@ def printed_time_problems(runs: list[Run], trips: dict) -> list[str]:
     return problems
 
 
+def routed_problems(trains: list[dict], trips: dict) -> tuple[list[str], list[tuple]]:
+    """(failures, rows): each register row's routed km, its runs' last keyframe
+    km summed, against its own km. `rows` is every row's (off, no, service,
+    register km, routed km), worst first; a failure, any more than ROUTED_GATE
+    off."""
+    rows, failures = [], []
+    for t in trains:
+        missing = [no for no in t['runs'] if no not in trips]
+        if missing:
+            failures.append(f"{t['no']}: runs {', '.join(missing)} are not in the bundle")
+        if not t['runs'] or missing:
+            continue
+        km = round(sum(trips[no]['k'][-1][2] for no in t['runs']), 3)
+        rows.append(((km - t['km']) / t['km'], t['no'], t['service'], t['km'], km))
+    rows.sort(key=lambda r: -abs(r[0]))
+    failures += [f'{no} {service}: routed {km:.3f} km, register {register:.3f} ({off:+.1%})'
+                 for off, no, service, register, km in rows if abs(off) > ROUTED_GATE]
+    return failures, rows
+
+
+def _clock(seconds: int) -> str:
+    """A time as the register prints it: hours and minutes of the day."""
+    return f'{seconds % DAY // 3600:02d}:{seconds % 3600 // 60:02d}'
+
+
+def register_time_problems(trains: list[dict], runs: dict) -> list[str]:
+    """Every register row whose departure is not its first run's first printed
+    time, or whose arrival is not its last run's last, to the minute. The
+    register drops the timetables' seconds, and prints times of day."""
+    problems = []
+    for t in trains:
+        if not t['runs']:
+            continue
+        first, last = runs[t['runs'][0]].rows[0], runs[t['runs'][-1]].rows[-1]
+        dep = _clock(first.dep if first.dep is not None else first.arr)
+        arr = _clock(last.arr if last.arr is not None else last.dep)
+        if (dep, arr) != (t['dep'], t['arr']):
+            problems.append(f"{t['no']}: register {t['dep']}-{t['arr']}, its runs "
+                            f"{', '.join(t['runs'])} {dep}-{arr}")
+    return problems
+
+
+def coverage_problems(trains: list[dict], runs) -> list[str]:
+    """The register and the timetables not covering each other: a row other
+    than the four UNTIMETABLED with no run, one of those four with a run, a
+    run no row claims, or one two rows claim."""
+    problems = []
+    empty = tuple(sorted(t['no'] for t in trains if not t['runs']))
+    if empty != tuple(sorted(UNTIMETABLED)):
+        problems.append(f'register rows with no run: {", ".join(empty) or "none"}; '
+                        f'expected {", ".join(UNTIMETABLED)}')
+    claims = Counter(no for t in trains for no in t['runs'])
+    problems += [f'KA {no}: in {n} register rows' for no, n in sorted(claims.items()) if n > 1]
+    problems += [f'KA {no}: in no register row' for no in sorted(set(runs) - set(claims))]
+    problems += [f'KA {no}: in the register, not in the timetables'
+                 for no in sorted(set(claims) - set(runs))]
+    return problems
+
+
 def repeated_stations(runs: list[Run]) -> list[str]:
     """Every run that prints a station more than once. Review Focus 3: no 2026
     run does, and a run is measured, and its unmeasured stretches found in the
@@ -537,15 +614,43 @@ def main() -> None:
     if repeats:
         failed.append(f'{len(repeats)} runs print a station twice')
 
-    # --- the register against the tables ---
+    # --- the register against the timetables ---
     measured = [t for t in trains if t['runs']]
     untimed = sorted(t['no'] for t in trains if not t['runs'])
     covered = {no for t in measured for no in t['runs']}
     print(f'\nregister: {len(measured)} of {len(trains)} rows measured over '
           f'{len(covered)} runs; no timetable for {", ".join(untimed) or "none"}')
-    unowned = sorted(set(by_no) - covered)
-    if unowned:
-        print(f'  runs no register row covers, not measured: {", ".join(unowned)}')
+    coverage = coverage_problems(trains, by_no)
+    for p in coverage[:30]:
+        print(f'  !! {p}')
+    if coverage:
+        failed.append(f'{len(coverage)} gaps between the register and the timetables')
+        raise SystemExit('\nFAILED: ' + '; '.join(failed))
+    times = register_time_problems(trains, by_no)
+    for p in times[:30]:
+        print(f'  !! {p}')
+    if times:
+        failed.append(f'{len(times)} register rows whose times are not their runs\'')
+    else:
+        print('  every row departs and arrives when its runs do')
+
+    # --- the register against the routed track ---
+    routed_failures, routed_rows = routed_problems(trains, trips)
+    print(f'\nregister rows against their runs\' routed km (within {ROUTED_GATE:.0%}), '
+          f'the worst:')
+    for off, no, service, register, km in routed_rows[:5]:
+        flag = '!!' if abs(off) > ROUTED_GATE else '  '
+        print(f'  {flag} {no:<16} {service:<28} register {register:9.3f}  '
+              f'routed {km:9.3f}  {off:+.1%}')
+    for f in routed_failures:
+        if 'not in the bundle' in f:
+            print(f'  !! {f}')
+    if routed_failures:
+        failed.append(f'{len(routed_failures)} register rows more than {ROUTED_GATE:.0%} '
+                      f'from their routed km')
+
+    # --- the register against the tables ---
+    print('\nregister rows against the tables:')
     checks = [check_row(graph, t, by_no, trips) for t in measured]
     bands = Counter(band(c.off, c.km, c.register) for c in checks)
     for name in ('exact', 'under 1%', '1-3%', '3-10%', 'over 10%'):
@@ -610,9 +715,10 @@ def main() -> None:
 
     if failed:
         raise SystemExit('\nFAILED: ' + '; '.join(failed))
-    print(f'\nall {len(checks)} register rows within {GATE:.0%}, every unmeasured '
-          f'stretch a known hole, every printed time in the bundle, every tabled '
-          f'segment within its bounds')
+    print(f'\nall {len(checks)} register rows within {GATE:.0%} through the tables and '
+          f'{ROUTED_GATE:.0%} along the track, departing and arriving with their runs; '
+          f'every unmeasured stretch a known hole, every printed time in the bundle, '
+          f'every tabled segment within its bounds')
 
 
 if __name__ == '__main__':

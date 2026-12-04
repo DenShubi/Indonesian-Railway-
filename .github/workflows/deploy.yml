@@ -42,9 +42,10 @@ jobs:
       # run turning back where two segments meet but at a named reversal.
       - run: npm run verify:geometry
       # GAPEKA 2026 against itself and the bundle: every register row within
-      # 10% of its km through the distance tables, nothing left unmeasured but
-      # the tables' two known holes, every printed time in the bundle
-      # unchanged, every segment within its bounds against the tables.
+      # 10% of its km through the distance tables and 5% along the routed
+      # track, departing and arriving with its runs; nothing left unmeasured
+      # but the tables' two known holes; every printed time and flag in the
+      # bundle as the timetables print it; every segment within its bounds.
       - run: npm run verify:gapeka
       # Build against the site's real base path, so the bundle keeps working if
       # the repository is ever renamed.

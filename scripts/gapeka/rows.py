@@ -49,6 +49,7 @@ A train's CATEGORY comes from the section banner above its row, which
 scan_sections() walks to. See the note on SECTIONS below for why a page map
 cannot do it.
 """
+import itertools
 import re
 from dataclasses import dataclass
 
@@ -430,3 +431,36 @@ def match_runs(runs, register) -> dict[str, str]:
         if found:
             out[run.no] = found[0]
     return out
+
+
+def order_legs(runs) -> list:
+    """A register row's runs in the order the train runs them.
+
+    The timetables print a row's runs where their sections put them, which is
+    not always the order they run in: 6003-5704 is KA 6003 Bekasi to
+    Kampungbandan, then KA 5704 on to Manggarai, but 5704 is printed first. So
+    the runs are put in the order in which each starts where the one before
+    it ended. Where more than one order does that -- a loop out and back, such
+    as 5505-5506 Cikarang - Kampungbandan - Cikarang, can be read from either
+    end -- the train waits least between legs in the right one, the wait
+    counted round the clock so that a leg leaving after midnight follows one
+    arriving before it.
+
+    `runs` are timetables.Run, or anything with their `.no` and `.rows`. A
+    row whose runs do not join end to end in any order raises ValueError: which
+    of them comes first would be a guess.
+    """
+    runs = list(runs)
+    if len(runs) < 2:
+        return runs
+    best = None
+    for order in itertools.permutations(runs):
+        legs = list(zip(order, order[1:]))
+        if any(a.rows[-1].code != b.rows[0].code for a, b in legs):
+            continue
+        wait = sum((b.rows[0].dep - a.rows[-1].arr) % 86400 for a, b in legs)
+        if best is None or wait < best[0]:
+            best = (wait, list(order))
+    if best is None:
+        raise ValueError(f'runs {[r.no for r in runs]} do not join end to end in any order')
+    return best[1]

@@ -16,7 +16,7 @@ files come out of it:
                    routed distances, which only exist at bundle time.
   trains.json      the register, pages 1828-1863: 1,815 trains in nineteen
                    sections, each with its category and the timetabled runs
-                   that make it up
+                   that make it up, in the order the train runs them
   network.json     the distance tables, pages 1875-1886: 37 corridors, each
                    with the edition and page it was read from, and 6 inline
                    branch pairs
@@ -56,7 +56,7 @@ import networkx as nx
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
 from gapeka.rows import (SECTION_CATEGORIES, banner_disagreements,   # noqa: E402
-                         match_runs, scan_sections)
+                         match_runs, order_legs, scan_sections)
 from gapeka.tables import (ALIASES_2026, ERRATA, ERRATA_2026,        # noqa: E402
                            apply_errata, carry_forward, compare_editions,
                            parse_corridor_block, parse_inline_pairs,
@@ -234,11 +234,13 @@ def register(pages: dict, runs: list) -> tuple[list, list]:
         # one its timetable section implies, and choosing that is a decision
         # for a person, not a default for this script.
         raise SystemExit(f'timetabled runs with no register row: {orphans}')
-    legs: dict[str, list[str]] = {}
+    legs: dict[str, list] = {}
     for run in runs:
-        legs.setdefault(belongs[run.no], []).append(run.no)
+        legs.setdefault(belongs[run.no], []).append(run)
     for train in trains:
-        train['runs'] = legs.get(train['no'], [])
+        # In the order the train runs them, which is not always the order the
+        # timetables print them in (order_legs()).
+        train['runs'] = [run.no for run in order_legs(legs.get(train['no'], []))]
     untimed = sorted(t['no'] for t in trains if not t['runs'])
     print(f'  {len(runs)} runs belong to {len(legs)} register rows; '
           f'{len(untimed)} rows have no timetable: {untimed}')

@@ -19,10 +19,12 @@ from scripts.build_gtfs import run_from_record
 from scripts.gapeka.tables import Corridor
 from scripts.gapeka.timetables import Row, Run
 from scripts.gapeka.topology import build_topology
-from scripts.verify_distances import (CHORDS, GATE, HOLE_SLACK, HOLES, REPORT, Chord, Hole,
-                                      Stretch, band, check_row, gate, graph_from,
-                                      hole_problems, measure_run, printed_time_problems,
-                                      repeated_stations, run_distance, segment_problems)
+from scripts.verify_distances import (CHORDS, GATE, HOLE_SLACK, HOLES, REPORT, ROUTED_GATE,
+                                      UNTIMETABLED, Chord, Hole, Stretch, band, check_row,
+                                      coverage_problems, gate, graph_from, hole_problems,
+                                      measure_run, printed_time_problems,
+                                      register_time_problems, repeated_stations,
+                                      routed_problems, run_distance, segment_problems)
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
@@ -215,6 +217,53 @@ def test_a_row_of_several_runs_is_measured_run_after_run():
     c = check_row(LINE, {'no': '1-2', 'service': 'T', 'km': 30.0, 'runs': ['1', '2']},
                   runs, trips)
     assert (c.km, c.off) == (30.0, 0.0)
+
+
+# --- the register against the timetables and the track ------------------------
+
+def _two_legs():
+    out = Run('1', 'T', 'A', 'B', (Row('A', 'Alpha', 90, None, 23 * 3600, 'origin', ''),
+                                    Row('B', 'Bravo', 90, 86400 + 600, None, 'destination', '')))
+    on = Run('2', 'T', 'B', 'C', (Row('B', 'Bravo', 90, None, 1200, 'origin', ''),
+                                   Row('C', 'Charlie', 90, 1830, None, 'destination', '')))
+    train = {'no': '1-2', 'service': 'T', 'km': 30.0, 'runs': ['1', '2'],
+             'dep': '23:00', 'arr': '00:30'}
+    return train, {'1': out, '2': on}
+
+
+def test_a_row_departs_with_its_first_run_and_arrives_with_its_last():
+    train, runs = _two_legs()
+    assert register_time_problems([train], runs) == []
+    # Printed the other way round, as ten rows of trains.json once had them.
+    backwards = dict(train, runs=['2', '1'])
+    assert register_time_problems([backwards], runs) == [
+        '1-2: register 23:00-00:30, its runs 2, 1 00:20-00:10']
+    assert register_time_problems([dict(train, dep='23:01')], runs)
+
+
+def test_a_row_s_routed_km_is_held_within_its_own_gate():
+    train, _ = _two_legs()
+    for km, ok in ((30.0 * (1 + ROUTED_GATE) - 0.01, True), (30.0 * (1 - ROUTED_GATE) + 0.01, True),
+                   (30.0 * (1 + ROUTED_GATE) + 0.01, False), (30.0 * (1 - ROUTED_GATE) - 0.01, False)):
+        trips = {'1': {'k': [[0, 0, 0.0, 'A', 0], [1, 1, 10.0, 'B', 0]]},
+                 '2': {'k': [[2, 2, 0.0, 'B', 0], [3, 3, round(km - 10.0, 3), 'C', 0]]}}
+        failures, rows = routed_problems([train], trips)
+        assert (failures == []) == ok, km
+        assert rows[0][1:] == ('1-2', 'T', 30.0, round(km, 3))
+    assert routed_problems([train], {'1': trips['1']})[0] == [
+        '1-2: runs 2 are not in the bundle']
+
+
+def test_the_register_and_the_timetables_cover_each_other():
+    rows = [{'no': no, 'runs': []} for no in UNTIMETABLED] + [{'no': '1-2', 'runs': ['1', '2']}]
+    assert coverage_problems(rows, {'1': None, '2': None}) == []
+    assert coverage_problems(rows, {'1': None, '2': None, '3': None}) == ['KA 3: in no register row']
+    assert coverage_problems(rows[1:], {'1': None, '2': None})[0].startswith(
+        'register rows with no run: R952, R953, R954;')
+    assert coverage_problems(rows + [{'no': '5', 'runs': []}], {'1': None, '2': None})
+    assert coverage_problems(rows + [{'no': '2', 'runs': ['2']}], {'1': None, '2': None}) == [
+        'KA 2: in 2 register rows']
+    assert coverage_problems(rows, {'1': None}) == ['KA 2: in the register, not in the timetables']
 
 
 # --- printed times and segments -------------------------------------------------
@@ -456,6 +505,23 @@ def test_the_one_row_over_three_percent_is_the_register_s_own_inconsistency(chec
             for no in trains['5505-5506']['runs']]
     assert same == [[r.code for r in runs[no].rows] for no in trains['5517-5518']['runs']]
     assert trains['5517-5518']['km'] - trains['5505-5506']['km'] == pytest.approx(3.097)
+
+
+def test_every_committed_row_departs_and_arrives_with_its_runs(trains, runs):
+    assert register_time_problems(list(trains.values()), runs) == []
+    assert trains['6003-5704']['runs'] == ['6003', '5704']
+
+
+def test_every_committed_row_is_within_its_routed_gate(trains, trips):
+    failures, rows = routed_problems(list(trains.values()), trips)
+    assert failures == [] and len(rows) == 1811
+    # The two worst, and nothing else within two points of the gate.
+    assert [r[1] for r in rows[:2]] == ['5505-5506', '5502']
+    assert abs(rows[2][0]) < ROUTED_GATE - 0.02
+
+
+def test_the_committed_register_and_timetables_cover_each_other(trains, runs):
+    assert coverage_problems(list(trains.values()), runs) == []
 
 
 def test_every_printed_time_reaches_the_committed_bundle(runs, trips):

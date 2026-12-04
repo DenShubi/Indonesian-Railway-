@@ -11,7 +11,8 @@ import pytest
 
 from scripts.gapeka.rows import (BANNER_ERRATA, CATEGORIES, BannerErratum, Section,
                                  banner_disagreements, category_for_page, match_runs,
-                                 parse_train_row, scan_categories, scan_sections)
+                                 order_legs, parse_train_row, scan_categories,
+                                 scan_sections)
 
 PLAIN, YOGYAKARTA, VIA, FREIGHT, RAGGED = range(5)
 
@@ -239,6 +240,40 @@ def test_a_run_belongs_to_its_number_or_a_whole_part_of_a_paired_one():
 def test_a_run_two_register_rows_claim_is_refused():
     with pytest.raises(ValueError, match='belongs to register rows'):
         match_runs([run('33')], ['32-33', '33-34'])
+
+
+def leg(no, start, dep, end, arr):
+    """A run from `start` at `dep` to `end` at `arr`, seconds from midnight."""
+    return SimpleNamespace(no=no, rows=(SimpleNamespace(code=start, arr=None, dep=dep),
+                                        SimpleNamespace(code=end, arr=arr, dep=None)))
+
+
+def test_a_row_s_runs_are_put_in_the_order_they_run_not_the_order_printed():
+    # 6003-5704: KA 5704 Kampungbandan - Manggarai is printed before KA 6003
+    # Bekasi - Kampungbandan, which it follows.
+    on = leg('5704', 'KPB', 22080, 'MRI', 23760)
+    first = leg('6003', 'BKS', 19380, 'KPB', 22020)
+    assert [r.no for r in order_legs([on, first])] == ['6003', '5704']
+    assert [r.no for r in order_legs([first, on])] == ['6003', '5704']
+
+
+def test_a_loop_is_read_from_the_end_that_waits_least_between_legs():
+    out = leg('5505', 'CKR', 18000, 'KPB', 21600)
+    back = leg('5506', 'KPB', 22200, 'CKR', 25800)
+    assert [r.no for r in order_legs([back, out])] == ['5505', '5506']
+
+
+def test_a_leg_after_midnight_follows_one_before_it():
+    # 99-98: KA 99 Bandung - Cikampek arrives 23:26, KA 98 leaves at 00:12.
+    late = leg('99', 'BD', 77700, 'CKP', 84360)
+    early = leg('98', 'CKP', 720, 'SBI', 29100)
+    assert [r.no for r in order_legs([early, late])] == ['99', '98']
+
+
+def test_runs_that_do_not_join_end_to_end_are_refused():
+    with pytest.raises(ValueError, match='do not join end to end'):
+        order_legs([leg('1', 'A', 0, 'B', 600), leg('2', 'C', 900, 'D', 1200)])
+    assert order_legs([]) == [] and [r.no for r in order_legs([leg('1', 'A', 0, 'B', 6)])] == ['1']
 
 
 def test_every_register_row_but_the_four_empty_stock_moves_has_a_run(cached_2026_pages):
