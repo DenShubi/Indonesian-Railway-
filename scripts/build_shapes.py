@@ -485,15 +485,32 @@ def point_coords(where: dict, points=None) -> dict:
 
 
 # A run's segments that meet at a station by turning round, because the run
-# really does: (before, station, after) -> why. Sidotopo is a yard off the
-# Gubeng - Surabaya Kota line, and the Ketandan freight stops there 37 and 77
-# minutes on its way between them; the tables put Gubeng - Sidotopo - Kota at
-# 3.454 + 2.046 = 5.500 km, the route in and out is 5.436, and the line past
-# the yard is 2.852.
+# really does: (before, station, after) -> (minutes, why). A train turns round
+# only where it stops, and only given time to change ends, so a reversal is
+# kept only at a timed stop whose printed dwell is at least `minutes`; a run
+# that passes, or stops untimed or briefer, turning there fails the build.
+# Sidotopo is a yard off the Gubeng - Surabaya Kota line, and the Ketandan
+# freight stops there 37 and 77 minutes on its way between them; the tables
+# put Gubeng - Sidotopo - Kota at 3.454 + 2.046 = 5.500 km, the route in and
+# out is 5.436, and the line past the yard is 2.852. A locomotive running
+# round its train takes a good part of half an hour.
 REVERSALS = {
-    ('SGU', 'SDT', 'SB'): 'the Ketandan freight reverses in Sidotopo yard',
-    ('SB', 'SDT', 'SGU'): 'the Ketandan freight reverses in Sidotopo yard',
+    ('SGU', 'SDT', 'SB'): (30, 'the Ketandan freight reverses in Sidotopo yard'),
+    ('SB', 'SDT', 'SGU'): (30, 'the Ketandan freight reverses in Sidotopo yard'),
 }
+
+
+def reversal_kept(codes: tuple[str, str, str], row) -> str | None:
+    """Why the run turning round at `row`, between codes[0] and codes[2], is
+    real, or None: REVERSALS must name the three stations, and the row must be
+    a timed stop printed with a dwell of at least the minutes it states."""
+    if codes not in REVERSALS:
+        return None
+    minutes, why = REVERSALS[codes]
+    arr, dep, kind = row[3], row[4], row[5]
+    if kind != 'stop' or arr is None or dep is None or dep - arr < minutes * 60:
+        return None
+    return why
 
 
 def segment_key(a: str, b: str) -> str:
@@ -794,19 +811,26 @@ def main() -> None:
     for key in once:
         for deg, m in sharp_turns(full[key])[:1]:
             turned.append(f'{_both(key, library)}: {deg:.0f} degrees, {m:.0f} m in')
-    joints = Counter()
-    for es in routed.values():
+    joints = defaultdict(list)
+    for run in runs:
+        es = routed[run['no']]
         for i in range(1, len(es) - 1):
-            joints[tuple(es[i - 1:i + 2])] += 1
-    for (a, s, b), n in sorted(joints.items()):
+            joints[tuple(es[i - 1:i + 2])].append((run['no'], run['rows'][i]))
+    for (a, s, b), calls in sorted(joints.items()):
         deg = joint_turn(full[segment_key(a, s)], full[segment_key(s, b)])
-        if deg > TURN_LIMIT:
-            codes = (station(a), station(s), station(b))
-            if codes in REVERSALS:
-                print(f'  {a}-{s}-{b}: {deg:.0f} degrees at {s}, {n} runs; kept: '
-                      f'{REVERSALS[codes]}')
-            else:
-                turned.append(f'{a}-{s}-{b}: {deg:.0f} degrees at {s}, {n} runs')
+        if deg <= TURN_LIMIT:
+            continue
+        codes = (station(a), station(s), station(b))
+        kept = [no for no, row in calls if reversal_kept(codes, row)]
+        refused = [no for no, row in calls if not reversal_kept(codes, row)]
+        if kept:
+            print(f'  {a}-{s}-{b}: {deg:.0f} degrees at {s}, {len(kept)} runs; kept: '
+                  f'{REVERSALS[codes][1]}')
+        if refused:
+            turned.append(f'{a}-{s}-{b}: {deg:.0f} degrees at {s}, {len(refused)} runs '
+                          f'({", ".join(refused[:5])}' + (', ...)' if len(refused) > 5 else ')')
+                          + (' that do not stop long enough to turn round'
+                             if codes in REVERSALS else ''))
     for t in turned:
         print(f'  !! {t}')
     if not turned:

@@ -19,6 +19,7 @@ from scripts.build_shapes import (MAXJUMP, build_graph, build_segments, check_ke
                                   rdp_tolerance, route_between, route_segment_reporting,
                                   routing_point, run_ends, run_segments, segment_key,
                                   station, table_kms, sharp_turns, joint_turn, Point,
+                                  reversal_kept,
                                   POINTS, REVERSALS, SHORT, SNAP_M)
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -389,15 +390,41 @@ def test_no_committed_segment_or_joint_turns_round_but_the_named_reversals(outpu
     track = {k: [p[1:3] for p in pts] for k, pts in lines.items()}
     for key, path in track.items():
         assert sharp_turns(path) == [], key
-    seen = set()
+    turns = {}
+    kept = 0
     for run in runs:
-        for into, out in zip(keys[run['no']], keys[run['no']][1:]):
-            if (into, out) in seen:
-                continue
-            seen.add((into, out))
-            turned = joint_turn(track[into], track[out]) > 100
+        ks = keys[run['no']]
+        for row, into, out in zip(run['rows'][1:], ks, ks[1:]):
+            if (into, out) not in turns:
+                turns[(into, out)] = joint_turn(track[into], track[out]) > 100
             codes = tuple(key_stations([into, out]))
-            assert turned == (codes in REVERSALS), (into, out)
+            assert turns[(into, out)] == bool(reversal_kept(codes, row)), (run['no'], into, out)
+            kept += turns[(into, out)]
+    assert kept == 2                # the Ketandan freight, once each way
+
+
+KETANDAN = ('SGU', 'SDT', 'SB')
+
+
+def test_a_named_reversal_is_kept_only_at_a_stop_long_enough_to_turn_round():
+    minutes = REVERSALS[KETANDAN][0]
+    stop = ['SDT', 'Sidotopo', 30, 36000, 36000 + 37 * 60, 'stop', '']
+    assert reversal_kept(KETANDAN, stop) == REVERSALS[KETANDAN][1]
+    assert reversal_kept(KETANDAN, stop[:4] + [36000 + minutes * 60] + stop[5:])
+    assert reversal_kept(KETANDAN, stop[:4] + [36000 + minutes * 60 - 60] + stop[5:]) is None
+    assert reversal_kept(('SB', 'SDT', 'STM'), stop) is None       # not named
+
+
+def test_a_run_passing_a_named_reversal_s_station_is_refused():
+    # A future passing run printing SGU-SDT-SB would otherwise be exempt.
+    assert reversal_kept(KETANDAN, ['SDT', 'Sidotopo', 30, 36000, 36000, 'pass', '']) is None
+    assert reversal_kept(KETANDAN, ['SDT', 'Sidotopo', 30, None, None, 'untimed_pass', '']) is None
+    assert reversal_kept(KETANDAN, ['SDT', 'Sidotopo', 30, None, None, 'untimed_stop', '']) is None
+
+
+def test_every_named_reversal_states_a_dwell_and_why():
+    for codes, (minutes, why) in REVERSALS.items():
+        assert minutes >= 5 and why, codes
 
 
 def test_a_route_far_shorter_than_the_tables_fails_the_guard(capsys):
