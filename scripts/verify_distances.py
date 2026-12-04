@@ -458,7 +458,7 @@ def printed_time_problems(runs: list[Run], trips: dict) -> list[str]:
                 continue
             arr = row.arr if row.arr is not None else row.dep
             dep = row.dep if row.dep is not None else row.arr
-            if (frame[0], frame[1]) != (arr, dep) or frame[4] & ESTIMATED:
+            if (frame[0], frame[1]) != (arr, dep):
                 problems.append(f'KA {run.no} at {row.code}: bundle '
                                 f'{frame[0]}-{frame[1]}, printed {arr}-{dep}')
     extra = set(trips) - {run.no for run in runs}

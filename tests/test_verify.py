@@ -101,6 +101,24 @@ def test_a_station_a_chord_measures_across_is_passed_over():
         assert [(c.a, c.b) for c in m.chords] == [(codes[0], codes[-1])]
 
 
+def test_a_chord_across_two_stations_is_taken_rather_than_a_stretch_left_unmeasured():
+    # JAKK, KPB, AK, TPK: AK - TPK would go back through KPB and JAKK, so the
+    # tables measure the run only by the chord across both, which costs more
+    # than across one but less than leaving any stretch unmeasured.
+    m = measure_run(JAKARTA, ['JAKK', 'KPB', 'AK', 'TPK'])
+    assert (m.km, m.unmeasured, m.passed_over) == (8.115, (), ('KPB', 'AK'))
+
+
+def test_a_chord_is_only_a_reading_with_no_station_between():
+    # The tables print A - C 25 km directly, but measure A - B - C shorter, so
+    # a route between them runs through B: no chord across Y, which the run
+    # prints out of the way, but a stretch the tables do not measure.
+    g = build_topology([corridor('L', ('A', 0.0), ('B', 10.0), ('C', 20.0), ('Y', 30.0))],
+                       [('A', 'C', 25.0)])
+    m = measure_run(g, ['A', 'Y', 'C'])
+    assert (m.unmeasured, m.chords, m.km) == ((Stretch('A', 'Y'),), (), 10.0)
+
+
 def test_a_chord_is_not_taken_where_the_run_s_own_stations_measure():
     g = build_topology([corridor('L', ('A', 0.0), ('B', 10.0), ('C', 20.0))],
                        [('A', 'C', 19.0)])
@@ -153,7 +171,7 @@ def test_a_known_hole_passes_within_its_slack_either_way_round(monkeypatch):
 def test_a_known_hole_routed_more_than_its_slack_off_fails(monkeypatch):
     # Pangrango's last 3.9 km routed twice over is under 2% of its 56.7 km row.
     monkeypatch.setattr(verify_distances, 'HOLES', (Hole('C', 'Q', 4.0, 'test'),))
-    for km in (4.0 * (1 + HOLE_SLACK) + 0.002, 4.0 * (1 - HOLE_SLACK) - 0.002, 8.0):
+    for km in (4.0 * (1 + HOLE_SLACK) + 0.002, 4.0 * (1 - HOLE_SLACK) - 0.002, 4.25, 3.75, 8.0):
         c = check_row(LINE, *_row_of(['A', 'B', 'C', 'Q'], [0.0, 10.0, 20.0, 20.0 + km],
                                      20.0 + km))
         assert 'from the 4.000 its hole pins' in hole_problems([c])[0]
@@ -181,7 +199,7 @@ def test_the_gate_fails_on_any_run_more_than_ten_percent_out():
 
 def test_the_gate_has_no_exceptions_list():
     assert not hasattr(verify_distances, 'EXCEPTIONS')
-    assert (GATE, REPORT) == (0.10, 0.03)
+    assert (GATE, REPORT, ROUTED_GATE, HOLE_SLACK) == (0.10, 0.03, 0.05, 0.05)
 
 
 def test_a_row_is_banded_by_its_disagreement():
@@ -239,12 +257,14 @@ def test_a_row_departs_with_its_first_run_and_arrives_with_its_last():
     assert register_time_problems([backwards], runs) == [
         '1-2: register 23:00-00:30, its runs 2, 1 00:20-00:10']
     assert register_time_problems([dict(train, dep='23:01')], runs)
+    assert register_time_problems([dict(train, arr='00:31')], runs)
 
 
 def test_a_row_s_routed_km_is_held_within_its_own_gate():
     train, _ = _two_legs()
     for km, ok in ((30.0 * (1 + ROUTED_GATE) - 0.01, True), (30.0 * (1 - ROUTED_GATE) + 0.01, True),
-                   (30.0 * (1 + ROUTED_GATE) + 0.01, False), (30.0 * (1 - ROUTED_GATE) - 0.01, False)):
+                   (30.0 * (1 + ROUTED_GATE) + 0.01, False), (30.0 * (1 - ROUTED_GATE) - 0.01, False),
+                   (31.6, False), (28.4, False)):
         trips = {'1': {'k': [[0, 0, 0.0, 'A', 0], [1, 1, 10.0, 'B', 0]]},
                  '2': {'k': [[2, 2, 0.0, 'B', 0], [3, 3, round(km - 10.0, 3), 'C', 0]]}}
         failures, rows = routed_problems([train], trips)
@@ -334,6 +354,28 @@ def test_a_run_printing_a_station_twice_fails():
 
 def test_no_committed_run_prints_a_station_twice(runs):
     assert repeated_stations(list(runs.values())) == []
+
+
+def test_a_printed_pass_time_changed_in_the_bundle_fails():
+    # Passes are most of the printed times: 18,242 of 35,535.
+    frames = [list(k) for k in KIND_FRAMES]
+    frames[1][0] = frames[1][1] = 29160
+    assert printed_time_problems([KINDS], {'8': {'k': frames}}) == [
+        'KA 8 at B: bundle 29160-29160, printed 29100-29100']
+
+
+def test_an_estimated_time_is_not_held_to_a_print_it_does_not_have():
+    frames = [list(k) for k in KIND_FRAMES]
+    frames[2][0] = frames[2][1] = 29450
+    frames[4][0], frames[4][1] = 30010, 30040
+    assert printed_time_problems([KINDS], {'8': {'k': frames}}) == []
+
+
+def test_a_keyframe_for_another_station_fails_however_its_times_and_flags_agree():
+    frames = [list(k) for k in KIND_FRAMES]
+    frames[3][3] = 'Q'
+    assert printed_time_problems([KINDS], {'8': {'k': frames}}) == [
+        'KA 8: keyframe Q where the timetable prints D']
 
 
 def test_a_run_missing_from_the_bundle_or_a_row_from_its_trip_fails():
