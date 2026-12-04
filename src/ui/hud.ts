@@ -14,6 +14,15 @@ export interface Hud {
   setRegion(region: BundleRegion | null): void;
 }
 
+/**
+ * The headboard's text: a region's commuter line, whose published lines are all
+ * a regional view lists, or for the island every train on Java - commuter,
+ * intercity, local, airport and freight - rather than its commuter lines alone.
+ */
+export function boardTitle(region: BundleRegion | null): string {
+  return region ? `${region.name} Commuter Line` : 'Every Train on Java';
+}
+
 export function initHud(clock: ServiceClock): Hud {
   const clockEl = document.getElementById('clock') as HTMLElement;
   const countEl = document.getElementById('train-count') as HTMLElement;
@@ -55,7 +64,7 @@ export function initHud(clock: ServiceClock): Hud {
     setRegion(region: BundleRegion | null) {
       // The board carries the name of the service and nothing else; the caveat
       // about where the positions come from lives in the note beside it.
-      titleEl.textContent = region ? `${region.name} Commuter Line` : 'Java Commuter Lines';
+      titleEl.textContent = boardTitle(region);
     },
     sync(trainCount: number, nextDeparture: number | null) {
       const text = formatClock(clock.time);
