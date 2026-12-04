@@ -1,18 +1,36 @@
-"""Route every trip along the real OSM rail network to produce gtfs/shapes.txt.
+"""Build the segment library: every consecutive printed station pair, routed once.
 
-One graph per region, built from that region's data/osm/<region>/rail.geojson:
-regions are hundreds of kilometres apart, so a single graph would invite the
-component bridging below to connect networks that have nothing to do with each
-other.
+GAPEKA 2026 prints every run station by station, passes included, and a pass
+is still a point the train runs through. So each pair of consecutive printed
+stations is a segment, keyed "A>B" and direction-sensitive, routed once over
+the island's OSM rail graph and shared by every run that prints the pair:
 
-Per region the steps are: build a graph from the way geometry, stitch
-near-coincident endpoints, bridge the holes OpenStreetMap leaves in otherwise
-continuous lines, snap each station to its nearest graph node, then shortest-path
-between consecutive stations with a detour guard. Output is simplified with
-Ramer-Douglas-Peucker, with station nodes pinned so they survive.
+  gtfs/segments.txt              segment_id,pt_lat,pt_lon,pt_sequence,dist_traveled
+                                 (dist_traveled in km from the segment's start)
+  data/gapeka/run_segments.json  {"<run no>": ["A>B", "B>C", ...]}, in printed order
+
+The graph is one for the whole island, from data/osm/java/rail.geojson: way
+geometry, way endpoints closer than STITCH joined, and each piece of track the
+rest cannot reach bridged to it at their closest approach, up to BRIDGE. A
+station is snapped to its nearest node, and route_between() takes the shortest
+track between two of them. The reverse of a pair is the same track reversed, so
+the two directions never disagree. Each segment is simplified with
+Ramer-Douglas-Peucker at a tolerance that grows with its length, and its two
+station ends always survive, so consecutive segments of a run meet exactly.
+
+Nothing is straightened silently. A pair no track joins, or whose route fails
+the detour guard, is drawn straight and named with its gap, and the build then
+fails, writing nothing: a straight line is a hole in OSM or a station in the
+wrong place, and which one is for a person to decide. The build also prints,
+without failing, what needs a look before a segment is trusted: every station
+farther than FAR_M from any track, every segment that crosses a bridged hole,
+every segment more than TABLE_SLACK from the distance tables' km, and every
+station a run passes through whose segments run into it and back out.
+
+Usage:  python scripts/build_shapes.py
 """
-import csv, json, math, pathlib, sys
-from collections import defaultdict
+import csv, json, math, pathlib, sys, time
+from collections import Counter, defaultdict
 
 import networkx as nx
 import numpy as np
@@ -32,7 +50,6 @@ STITCH = 25.0       # metres: join way endpoints this close
 # the long way round, so no bridge closed the cut, and a 7 km hop routed 653 km.
 MAXJUMP = 5000.0
 BRIDGE = 6000.0     # metres: span a hole in the OSM data between components
-RDP = 8.0           # metres: output simplification
 
 
 def hav(a, b):
@@ -108,26 +125,13 @@ def build_graph(rail_path, label):
         # Found on the plane, weighed on the sphere like every other edge: the
         # plane is a little short away from lat0, and a bridge lighter than its
         # haversine length would make route_between's heuristic overestimate.
-        g.add_edge(a, b, weight=hav(a, b))
+        g.add_edge(a, b, weight=hav(a, b), bridge=True)
         bridged.append(round(gap))
         trunk |= rest.pop(ci)
     if bridged:
         print(f'  {label}: bridged {len(bridged)} holes, largest {max(bridged)} m',
               file=sys.stderr)
     return g, lat0, plane
-
-
-def snap_stations(g, stations, lat0, plane):
-    nodes = list(g.nodes())
-    arr = np.array(nodes)
-    tree = cKDTree(plane(arr))
-    snap, far = {}, []
-    for code, (la, lo) in stations.items():
-        d, idx = tree.query([la * 111320.0, lo * 111320.0 * math.cos(lat0)], k=1)
-        snap[code] = tuple(arr[idx])
-        if d > 600:
-            far.append((code, round(d)))
-    return snap, far
 
 
 def nearest_node(g, p):
@@ -199,104 +203,284 @@ def rdp(pts, eps, lat0, pinned):
     return [p for p, k in zip(pts, keep) if k]
 
 
-def main() -> None:
-    regions = json.load(open(D / 'regions.json', encoding='utf-8'))
-    stations_all = list(csv.DictReader(open(D / 'stations.csv', encoding='utf-8')))
-    routes = {r['route_id']: r for r in csv.DictReader(open(G / 'routes.txt', encoding='utf-8'))}
-    trips = list(csv.DictReader(open(G / 'trips.txt', encoding='utf-8')))
-    stimes = defaultdict(list)
-    for r in csv.DictReader(open(G / 'stop_times.txt', encoding='utf-8')):
-        stimes[r['trip_id']].append(r)
-    for v in stimes.values():
-        v.sort(key=lambda r: int(r['stop_sequence']))
+# The detour guard: a route is taken to have gone round some other way, through
+# a hole in the track, when it is longer than its bound. With table km the
+# bound is the largest km the tables print for the pair, times 1 + TABLE_GUARD,
+# plus TABLE_GUARD_KM; without, the straight line between the snapped ends,
+# times STRAIGHT_GUARD, plus STRAIGHT_GUARD_KM. A* agreeing with Dijkstra cannot
+# see a detour, since the detour is the shortest path: it took this guard to
+# catch Cipunegara-Pegadenbaru routed 653 km against the tables' 7.29. On the
+# committed caches the worst a trusted route comes to is 1.27 times its table
+# km (Surabaya Kota - Sidotopo) and 1.24 km over it (Brumbung - Tanggung); where
+# the tables are silent, 1.57 times its straight line and 1.92 km over it, on
+# the Padalarang mountain line between Cikadongdong and Cisomang.
+TABLE_GUARD, TABLE_GUARD_KM = 0.5, 1.0
+STRAIGHT_GUARD, STRAIGHT_GUARD_KM = 2.0, 2.0
+# Reported, not failed: a segment this far, relatively, from its table km.
+TABLE_SLACK = 0.25
+# Reported, not failed: a station this far from the nearest track.
+FAR_M = 300.0
+PASSES = ('pass', 'untimed_pass')
 
-    rows, tshape, straightened = [], {}, []
-    shape_no = 0
 
-    for region in regions:
-        rid = region['id']
-        mine = [t for t in trips if routes[t['route_id']].get('region') == rid]
-        if not mine:
-            continue
-        rail = D / 'osm' / rid / 'rail.geojson'
-        if not rail.exists():
-            print(f'  !! no rail data for {rid}; run scripts/fetch_osm.py {rid}', file=sys.stderr)
-            continue
+def segment_key(a: str, b: str) -> str:
+    """A segment's key, "A>B": from A to B, never the same as B to A."""
+    return f'{a}>{b}'
 
-        g, lat0, plane = build_graph(rail, rid)
-        used = {r['stop_id'] for t in mine for r in stimes[t['trip_id']]}
-        stations = {s['code']: (float(s['lat']), float(s['lon']))
-                    for s in stations_all if s['code'] in used}
-        snap, far = snap_stations(g, stations, lat0, plane)
-        if far:
-            print(f'  {rid}: stations more than 600 m from any track: {far}', file=sys.stderr)
 
-        cache = {}
+def run_segments(codes: list[str]) -> list[str]:
+    """A run's printed station sequence as the keys of its consecutive pairs."""
+    return [segment_key(a, b) for a, b in zip(codes, codes[1:])]
 
-        def seg(a, b):
-            if (a, b) in cache:
-                return cache[(a, b)]
-            straight = hav(snap[a], snap[b])
-            try:
-                p = nx.shortest_path(g, snap[a], snap[b], weight='weight')
-                length = sum(hav(p[i - 1], p[i]) for i in range(1, len(p)))
-                if length > max(3.0 * straight, straight + 5000):
-                    straightened.append((rid, a, b, round(straight / 1000, 1),
-                                         round(length / 1000, 1)))
-                    p = [snap[a], snap[b]]
-            except (nx.NetworkXNoPath, nx.NodeNotFound):
-                straightened.append((rid, a, b, round(straight / 1000, 1), None))
-                p = [snap[a], snap[b]]
-            cache[(a, b)] = p
-            return p
 
-        seen = {}
-        for t in mine:
-            key = tuple(r['stop_id'] for r in stimes[t['trip_id']])
-            if key not in seen:
-                shape_no += 1
-                sid = f'shp_{shape_no:03d}'
-                poly = []
-                for a, b in zip(key, key[1:]):
-                    p = seg(a, b)
-                    poly.extend(p[1:] if poly and poly[-1] == p[0] else p)
-                clean = [poly[0]]
-                for p in poly[1:]:
-                    if p != clean[-1]:
-                        clean.append(p)
-                clean = rdp(clean, RDP, lat0, {snap[c] for c in key})
-                seen[key] = sid
-                dist = 0.0
-                for i, p in enumerate(clean):
-                    if i:
-                        dist += hav(clean[i - 1], p)
-                    rows.append({'shape_id': sid, 'shape_pt_lat': f'{p[0]:.6f}',
-                                 'shape_pt_lon': f'{p[1]:.6f}', 'shape_pt_sequence': i + 1,
-                                 'shape_dist_traveled': f'{dist / 1000:.3f}'})
-            tshape[t['trip_id']] = seen[key]
-        print(f'  {rid}: {len(seen)} shapes for {len(mine)} trips', file=sys.stderr)
+def build_segments(sequences) -> dict[str, tuple[str, str]]:
+    """Every distinct consecutive pair of the sequences: key -> (a, b), each once."""
+    out: dict[str, tuple[str, str]] = {}
+    for codes in sequences:
+        for a, b in zip(codes, codes[1:]):
+            out.setdefault(segment_key(a, b), (a, b))
+    return out
 
-    with open(G / 'shapes.txt', 'w', newline='', encoding='utf-8') as f:
-        w = csv.DictWriter(f, fieldnames=['shape_id', 'shape_pt_lat', 'shape_pt_lon',
-                                          'shape_pt_sequence', 'shape_dist_traveled'])
-        w.writeheader()
-        w.writerows(rows)
 
-    fields = [c for c in trips[0] if c != 'shape_id'] + ['shape_id']
-    for t in trips:
-        t['shape_id'] = tshape.get(t['trip_id'], '')
-    with open(G / 'trips.txt', 'w', newline='', encoding='utf-8') as f:
-        w = csv.DictWriter(f, fieldnames=fields)
-        w.writeheader()
-        w.writerows(trips)
+def rdp_tolerance(length_km: float) -> float:
+    """Metres: 8 for a segment under 20 km, 60 over 300, linear between."""
+    if length_km <= 20:
+        return 8.0
+    if length_km >= 300:
+        return 60.0
+    return 8.0 + (length_km - 20) * (60.0 - 8.0) / (300 - 20)
 
-    print(f'\nshapes={len(set(tshape.values()))}  shape points={len(rows)}')
-    if straightened:
-        print(f'station pairs left as straight lines: {len(straightened)}')
-        for s in straightened[:10]:
-            print('   ', s)
+
+def length_m(path) -> float:
+    return sum(hav(a, b) for a, b in zip(path, path[1:]))
+
+
+def table_kms(corridors: list[dict], pairs=()) -> dict[tuple[str, str], list[float]]:
+    """(a, b) -> every km the distance tables print between a and b, both ways.
+
+    Every two codes on one corridor are |km_b - km_a| apart along it, adjacent or
+    not, and the tables' junction pairs add theirs. A pair can have more than
+    one: Alastua - Brumbung is 5.976 km by the chord and 6.856 through the
+    station.
+    """
+    out: dict[tuple[str, str], set[float]] = defaultdict(set)
+    for corridor in corridors:
+        stations = corridor['stations']
+        for i, (a, ka) in enumerate(stations):
+            for b, kb in stations[i + 1:]:
+                km = round(abs(kb - ka), 3)
+                out[(a, b)].add(km)
+                out[(b, a)].add(km)
+    for a, b, km in pairs:
+        out[(a, b)].add(km)
+        out[(b, a)].add(km)
+    return {k: sorted(v) for k, v in out.items()}
+
+
+def nearest_table_km(km: float, kms: list[float]) -> float:
+    """Of the km the tables print for a pair, the one closest to `km`."""
+    return min(kms, key=lambda t: abs(t - km))
+
+
+def route_segment_reporting(g, where, a, b, kms=None):
+    """(the track from station a to b, None) or, failing, (a straight line, why).
+
+    `where` holds each station's (lat, lon), snapped here to its nearest node.
+    A pair no track joins, or whose route is longer than the detour guard's
+    bound, is printed by key with its gap and given the straight line between
+    its snapped ends, so the caller can name it: it is never drawn silently.
+    `kms` is what the distance tables print for the pair, if anything.
+    """
+    key = segment_key(a, b)
+    na, nb = nearest_node(g, where[a]), nearest_node(g, where[b])
+    gap = hav(na, nb)
+    try:
+        path = route_between(g, where[a], where[b])
+    except (nx.NetworkXNoPath, nx.NodeNotFound):
+        why = f'no track joins them across a {gap / 1000:.2f} km gap'
+        print(f'  !! {key}: {why}; drawn straight')
+        return [na, nb], why
+    if len(path) < 2:
+        why = 'both ends snap to one node of track'
+        print(f'  !! {key}: {why}')
+        return [na, nb], why
+    length = length_m(path)
+    if kms:
+        bound = (max(kms) * (1 + TABLE_GUARD) + TABLE_GUARD_KM) * 1000
+        against = f'the tables\' {"/".join(f"{k:.3f}" for k in kms)} km'
     else:
-        print('every station pair routed along real track')
+        bound = gap * STRAIGHT_GUARD + STRAIGHT_GUARD_KM * 1000
+        against = f'a {gap / 1000:.2f} km straight line'
+    if length > bound:
+        why = (f'its track runs {length / 1000:.1f} km against {against}, '
+               f'across a {gap / 1000:.2f} km gap')
+        print(f'  !! {key}: {why}; drawn straight')
+        return [na, nb], why
+    return path, None
+
+
+def u_turn_m(into, out) -> float:
+    """Metres the end of `into` and the start of `out` share, run back the same way.
+
+    A run whose segments meet at a station by going in along some track and
+    back out along it reverses there. At a pass it cannot: the station's point
+    is off the line the run takes, on a terminal road or the other side of a
+    junction.
+    """
+    k = 0
+    while k + 1 < len(into) and k + 1 < len(out) and into[-2 - k] == out[1 + k]:
+        k += 1
+    return length_m(out[:k + 1])
+
+
+def _load(path: pathlib.Path, rebuild: str):
+    if not path.exists():
+        raise SystemExit(f'{path} is missing; it is committed - rebuild it with {rebuild}')
+    if path.suffix == '.csv':
+        return list(csv.DictReader(open(path, encoding='utf-8')))
+    return json.load(open(path, encoding='utf-8'))
+
+
+def _both(key, library):
+    a, b = key.split('>')
+    back = segment_key(b, a)
+    return f'{key} and {back}' if back in library else key
+
+
+def main() -> None:
+    t0 = time.perf_counter()
+    runs = _load(D / 'gapeka' / 'timetables.json', 'scripts/parse_gapeka.py')['runs']
+    placed = _load(D / 'stations.csv', 'scripts/build_stations.py')
+    network = _load(D / 'gapeka' / 'network.json', 'scripts/parse_gapeka.py')
+    rail = D / 'osm' / 'java' / 'rail.geojson'
+    if not rail.exists():
+        raise SystemExit(f'{rail} is missing; it is committed - rebuild it with '
+                         'scripts/fetch_osm.py java')
+    where = {r['code']: (float(r['lat']), float(r['lon'])) for r in placed}
+    sequences = {run['no']: [row[0] for row in run['rows']] for run in runs}
+    unplaced = sorted({c for codes in sequences.values() for c in codes} - set(where))
+    if unplaced:
+        raise SystemExit(f'{len(unplaced)} printed codes have no coordinate in '
+                         f'data/stations.csv: {", ".join(unplaced)}')
+
+    g, _, _ = build_graph(rail, 'java')
+    t1 = time.perf_counter()
+    print(f'inputs read and island graph built in {t1 - t0:.1f} s')
+
+    keys = {no: run_segments(codes) for no, codes in sequences.items()}
+    library = build_segments(sequences.values())
+    tables = table_kms(network['corridors'], network.get('pairs', ()))
+    users = Counter(k for ks in keys.values() for k in ks)
+
+    full, lines, failed, once = {}, {}, [], []
+    for key in sorted(library):
+        a, b = library[key]
+        back = segment_key(b, a)
+        if back in full:            # the same track, the other way
+            full[key], lines[key] = full[back][::-1], lines[back][::-1]
+            continue
+        once.append(key)
+        path, why = route_segment_reporting(g, where, a, b, tables.get((a, b)))
+        if why:
+            failed.append((_both(key, library), why))
+        full[key] = path
+        lat0 = math.radians(sum(p[0] for p in path) / len(path))
+        lines[key] = rdp(path, rdp_tolerance(length_m(path) / 1000), lat0,
+                         pinned={path[0], path[-1]})
+    t2 = time.perf_counter()
+
+    print('\nstations farther than {:.0f} m from any track:'.format(FAR_M))
+    far = sorted((hav(where[c], nearest_node(g, where[c])), c)
+                 for c in {c for codes in sequences.values() for c in codes})
+    far = [(m, c) for m, c in far if m > FAR_M]
+    for m, c in reversed(far):
+        print(f'  {c}: {m:.0f} m; its segments start and end at the track nearest it')
+    if not far:
+        print('  none')
+
+    print('\nsegments crossing a bridged hole in the track:')
+    crossing = 0
+    for key in once:
+        path = full[key]
+        holes = [g[u][v]['weight'] for u, v in zip(path, path[1:])
+                 if g.has_edge(u, v) and g[u][v].get('bridge')]
+        if holes:
+            crossing += 1
+            print(f'  {_both(key, library)}: {len(holes)} bridged, '
+                  f'{" + ".join(f"{m:.0f}" for m in holes)} m of {length_m(path) / 1000:.2f} km')
+    if not crossing:
+        print('  none')
+
+    print(f'\nsegments more than {TABLE_SLACK:.0%} from the distance tables:')
+    tabled = off = 0
+    for key in once:
+        kms = tables.get(library[key])
+        if not kms:
+            continue
+        tabled += 1
+        km = length_m(full[key]) / 1000
+        table = nearest_table_km(km, kms)
+        if abs(km / table - 1) > TABLE_SLACK:
+            off += 1
+            print(f'  {_both(key, library)}: routed {km:.3f} km, tables {table:.3f} km '
+                  f'({km / table - 1:+.0%}); {users[key]} runs')
+    if not off:
+        print('  none')
+    print(f'  ({tabled} of {len(once)} track segments have a table km)')
+
+    print('\nstations a run passes, whose segments run in and back out:')
+    turns = defaultdict(Counter)
+    for run in runs:
+        codes = sequences[run['no']]
+        for i in range(1, len(codes) - 1):
+            m = u_turn_m(full[segment_key(codes[i - 1], codes[i])],
+                         full[segment_key(codes[i], codes[i + 1])])
+            if m:
+                a, b = sorted((codes[i - 1], codes[i + 1]))
+                turns[(codes[i], a, b, round(m))][run['rows'][i][5]] += 1
+    shown = 0
+    for (s, a, b, m), kinds in sorted(turns.items(), key=lambda kv: (-kv[0][3], kv[0])):
+        passes = sum(n for k, n in kinds.items() if k in PASSES)
+        if passes:
+            shown += 1
+            print(f'  {s} between {a} and {b}: {m} m in and back out; '
+                  f'{passes} runs pass, {sum(kinds.values()) - passes} stop')
+    if not shown:
+        print('  none')
+
+    if failed:
+        raise SystemExit(f'\n{len(failed)} segments have no route to trust, and nothing '
+                         'was written:\n' + '\n'.join(f'  {k}: {why}' for k, why in failed))
+
+    for no, codes in sequences.items():
+        ks = keys[no]
+        if [k.split('>')[0] for k in ks] + [ks[-1].split('>')[1]] != codes:
+            raise SystemExit(f'run {no}: its segment keys do not give back its stations')
+
+    points = 0
+    with open(G / 'segments.txt', 'w', newline='', encoding='utf-8') as fh:
+        w = csv.writer(fh)
+        w.writerow(['segment_id', 'pt_lat', 'pt_lon', 'pt_sequence', 'dist_traveled'])
+        for key in sorted(lines):
+            line, dist = lines[key], 0.0
+            for i, p in enumerate(line):
+                if i:
+                    dist += hav(line[i - 1], p)
+                w.writerow([key, f'{p[0]:.6f}', f'{p[1]:.6f}', i + 1, f'{dist / 1000:.3f}'])
+            points += len(line)
+    with open(D / 'gapeka' / 'run_segments.json', 'w', newline='\n', encoding='utf-8') as fh:
+        fh.write('{\n' + ',\n'.join(f'{json.dumps(no)}:{json.dumps(ks, separators=(",", ":"))}'
+                                    for no, ks in keys.items()) + '\n}\n')
+
+    total = sum(length_m(lines[k]) for k in lines) / 1000
+    track = sum(length_m(lines[k]) for k in once) / 1000
+    size = (G / 'segments.txt').stat().st_size
+    print(f'\n{len(lines)} segments ({len(once)} stretches of track, the rest their reverse), '
+          f'{points} points, {total:.1f} km ({track:.1f} km one way)')
+    print(f'routed in {t2 - t1:.1f} s, {time.perf_counter() - t0:.1f} s in all')
+    print(f'gtfs/segments.txt {size / 1e6:.2f} MB; data/gapeka/run_segments.json, '
+          f'{len(keys)} runs')
+    print('every segment routed along real track')
 
 
 if __name__ == '__main__':

@@ -4,9 +4,29 @@ The rule tests run on tiny hand-made graphs, so each shows one rule. The last
 tests hold the committed outputs, gtfs/segments.txt and run_segments.json, to
 the timetables they were built from.
 """
+import collections
+import csv
 import json
+import math
+import pathlib
 
-from scripts.build_shapes import build_graph, hav, route_between
+import networkx as nx
+import pytest
+
+from conftest import committed
+from scripts.build_shapes import (build_graph, build_segments, hav, length_m, rdp,
+                                  rdp_tolerance, route_between, route_segment_reporting,
+                                  run_segments, segment_key, table_kms, u_turn_m)
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+
+
+def line_graph(points):
+    """A graph of one track through `points`, weighted as build_graph weighs."""
+    g = nx.Graph()
+    for a, b in zip(points, points[1:]):
+        g.add_edge(a, b, weight=hav(a, b))
+    return g
 
 
 def write_ways(tmp_path, ways):
@@ -36,3 +56,163 @@ def test_a_jump_no_track_makes_still_splits_its_way(tmp_path):
     way = [(110.0, -7.0), (110.001, -7.0), (110.1, -7.0), (110.101, -7.0)]
     g, _, _ = build_graph(write_ways(tmp_path, [way]), 'test')
     assert not g.has_edge((-7.0, 110.001), (-7.0, 110.1))
+
+
+def test_a_segment_is_stored_once_however_many_runs_use_it():
+    lib = build_segments([['A', 'B', 'C'], ['A', 'B', 'D']])
+    assert sorted(lib) == ['A>B', 'B>C', 'B>D']
+
+
+def test_the_reverse_direction_is_its_own_segment():
+    assert segment_key('A', 'B') != segment_key('B', 'A')
+
+
+def test_a_run_that_calls_twice_at_a_station_reuses_its_segments():
+    keys = run_segments(['SB', 'WO', 'SGU', 'WO', 'SB'])
+    assert keys == ['SB>WO', 'WO>SGU', 'SGU>WO', 'WO>SB']
+
+
+def test_rdp_tolerance_grows_with_length():
+    assert rdp_tolerance(10) == 8.0 and rdp_tolerance(400) == 60.0
+    assert rdp_tolerance(20) == 8.0 and rdp_tolerance(300) == 60.0
+    assert 8.0 < rdp_tolerance(100) < rdp_tolerance(200) < 60.0
+
+
+# Within a few metres of a straight line, so 60 m would drop every inner point.
+LAT0 = math.radians(-7.0)
+PTS = [(-7.0, 110.0 + i * 0.01) for i in range(8)]
+PTS = [(la + (0.00002 if i % 2 else 0.0), lo) for i, (la, lo) in enumerate(PTS)]
+
+
+def test_station_nodes_survive_simplification():
+    assert PTS[3] not in rdp(PTS, 60.0, LAT0, pinned=set())
+    assert PTS[3] in rdp(PTS, 60.0, LAT0, pinned={PTS[3]})
+
+
+G_DISCONNECTED = line_graph([(0.0, 0.0), (0.0, 0.01)])
+G_DISCONNECTED.add_edge((0.5, 0.5), (0.5, 0.51), weight=hav((0.5, 0.5), (0.5, 0.51)))
+WHERE = {'A': (0.0, 0.0), 'B': (0.0, 0.01), 'Z': (0.5, 0.51)}
+
+
+def test_an_unroutable_pair_is_reported_not_silently_straightened(capsys):
+    line, why = route_segment_reporting(G_DISCONNECTED, WHERE, 'A', 'Z')
+    out = capsys.readouterr().out
+    assert 'A>Z' in out and '79.42 km gap' in out
+    assert line == [(0.0, 0.0), (0.5, 0.51)] and 'no track' in why
+
+
+def test_a_routable_pair_comes_back_with_no_complaint(capsys):
+    assert route_segment_reporting(G_DISCONNECTED, WHERE, 'A', 'B') == (
+        [(0.0, 0.0), (0.0, 0.01)], None)
+    assert capsys.readouterr().out == ''
+
+
+def ring(n=200, r=0.5):
+    """A circle of track round (0, 0), whose two nearest nodes are joined only the long way."""
+    pts = [(r * math.sin(2 * math.pi * i / n), r * math.cos(2 * math.pi * i / n))
+           for i in range(n)]
+    return line_graph(pts), {'A': pts[0], 'Z': pts[-1]}
+
+
+def test_a_detour_round_the_network_fails_the_guard_against_the_tables(capsys):
+    # Cipunegara - Pegadenbaru: 7.29 km in the tables, 653 km by OSM's track.
+    g, where = ring()
+    _, why = route_segment_reporting(g, where, 'A', 'Z', kms=[1.6])
+    assert 'A>Z' in capsys.readouterr().out and '1.600' in why
+
+
+def test_a_detour_fails_the_guard_against_the_straight_line_where_no_table_speaks(capsys):
+    g, where = ring()
+    _, why = route_segment_reporting(g, where, 'A', 'Z')
+    assert 'A>Z' in capsys.readouterr().out and 'straight line' in why
+
+
+def test_a_route_a_little_over_the_tables_is_kept():
+    # Surabaya Kota - Sidotopo routes 2.590 km against 2.046.
+    g = line_graph([(0.0, 0.0), (0.0, 0.0233)])
+    route, why = route_segment_reporting(g, {'A': (0.0, 0.0), 'B': (0.0, 0.0233)},
+                                         'A', 'B', kms=[2.046])
+    assert why is None and len(route) == 2
+
+
+def test_every_km_the_tables_print_for_a_pair_is_kept_both_ways():
+    corridors = [{'stations': [['ATA', 0.0], ['BBG', 6.856]]},
+                 {'stations': [['TGG', 0.0], ['ATA', 1.0], ['BBG', 6.976]]}]
+    kms = table_kms(corridors, [['BBG', 'SMT', 3.0]])
+    assert kms[('ATA', 'BBG')] == kms[('BBG', 'ATA')] == [5.976, 6.856]
+    assert kms[('TGG', 'BBG')] == [6.976] and kms[('SMT', 'BBG')] == [3.0]
+
+
+def test_a_station_off_the_line_a_run_passes_is_found_as_a_u_turn():
+    # Surabaya Kota's point is at the buffers of its terminal roads; through
+    # trains to Pasarturi pass on the line beside it.
+    junction, buffers, west = (0.0, 0.0), (0.001, 0.0), (0.0, -0.01)
+    into = [(0.0, 0.01), junction, buffers]
+    out = [buffers, junction, west]
+    assert u_turn_m(into, out) == pytest.approx(hav(buffers, junction))
+    assert u_turn_m([(0.0, 0.01), junction], [junction, west]) == 0
+
+
+def committed_outputs():
+    paths = {'timetables': ROOT / 'data' / 'gapeka' / 'timetables.json',
+             'run_segments': ROOT / 'data' / 'gapeka' / 'run_segments.json',
+             'segments': ROOT / 'gtfs' / 'segments.txt'}
+    for name, path in paths.items():
+        if not path.exists():
+            committed(path, 'scripts/build_shapes.py' if name != 'timetables'
+                      else 'scripts/parse_gapeka.py')
+    runs = json.loads(paths['timetables'].read_text(encoding='utf-8'))['runs']
+    keys = json.loads(paths['run_segments'].read_text(encoding='utf-8'))
+    lines = collections.defaultdict(list)
+    with open(paths['segments'], encoding='utf-8') as fh:
+        for r in csv.DictReader(fh):
+            lines[r['segment_id']].append((int(r['pt_sequence']), float(r['pt_lat']),
+                                           float(r['pt_lon']), float(r['dist_traveled'])))
+    return runs, keys, lines
+
+
+@pytest.fixture(scope='module')
+def outputs():
+    return committed_outputs()
+
+
+def test_every_run_s_keys_give_back_its_printed_stations(outputs):
+    runs, keys, _ = outputs
+    assert len(keys) == len(runs) == 2089
+    for run in runs:
+        ks = keys[run['no']]
+        codes = [k.split('>')[0] for k in ks] + [ks[-1].split('>')[1]]
+        assert codes == [row[0] for row in run['rows']], run['no']
+
+
+def test_every_key_a_run_uses_is_in_the_library_once(outputs):
+    runs, keys, lines = outputs
+    used = {k for ks in keys.values() for k in ks}
+    assert used == set(lines)
+    pairs = {(row[0], nxt[0]) for run in runs for row, nxt in zip(run['rows'], run['rows'][1:])}
+    assert len(lines) == len(pairs)
+
+
+def test_consecutive_segments_of_a_run_meet_exactly(outputs):
+    _, keys, lines = outputs
+    for no, ks in keys.items():
+        for a, b in zip(ks, ks[1:]):
+            assert lines[a][-1][1:3] == lines[b][0][1:3], (no, a, b)
+
+
+def test_a_segment_and_its_reverse_are_one_track(outputs):
+    _, _, lines = outputs
+    for key, pts in lines.items():
+        a, b = key.split('>')
+        back = lines.get(f'{b}>{a}')
+        if back:
+            assert [p[1:3] for p in pts] == [p[1:3] for p in reversed(back)], key
+
+
+def test_each_segment_counts_its_km_from_its_own_start(outputs):
+    _, _, lines = outputs
+    for key, pts in lines.items():
+        assert [p[0] for p in pts] == list(range(1, len(pts) + 1)), key
+        assert pts[0][3] == 0.0 and len(pts) >= 2, key
+        km = length_m([p[1:3] for p in pts]) / 1000
+        assert pts[-1][3] == pytest.approx(km, abs=0.002), key

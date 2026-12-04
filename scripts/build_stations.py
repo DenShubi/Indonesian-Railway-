@@ -484,8 +484,9 @@ def by_estimate(codes: list[str], runs: list[dict], graph, where: dict,
     print is used and the others reported. The codes in a bracket are spaced
     evenly along the track from one end to the other, which is an estimate and
     is labelled one. The track has to be the line between the two: a route that
-    cannot be found, has no length, or wanders off as build_shapes.py's detour
-    guard judges one, fails the code rather than putting it somewhere else.
+    cannot be found, has no length, or wanders off -- over three times the
+    straight line and 5 km more, the detour guard build_shapes.py used to apply --
+    fails the code rather than putting it somewhere else.
     """
     def fail(code, reason):
         _why(why, code, reason)
