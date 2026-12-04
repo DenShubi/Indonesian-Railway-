@@ -1,9 +1,9 @@
 /**
  * Departures board for one station, read straight off the timetable.
  */
-import { stopName, type Network, type StopCall, type StopCode } from '../data/bundle';
-import { formatClock } from '../sim/clock';
+import { isEstimated, stopName, type Network, type StopCall, type StopCode } from '../data/bundle';
 import { isShown, type Visibility } from '../sim/trains';
+import { estimateNote, timeMarkup } from './times';
 
 const LIMIT = 10;
 const DAY = 86400;
@@ -39,6 +39,7 @@ export function renderStationPanel(net: Network, code: StopCode, time: number, o
     .slice(0, LIMIT)
     .map(({ call }) => call);
 
+  const marked = shown.some((call) => isEstimated(call.trip.k[call.idx]));
   const rows = shown
     .map((call) => {
       const route = bundle.routes[call.trip.r];
@@ -46,7 +47,7 @@ export function renderStationPanel(net: Network, code: StopCode, time: number, o
       const isLast = call.idx === call.trip.k.length - 1;
       return (
         `<tr data-action="select-train" data-trip="${call.trip.n}">` +
-        `<td class="time">${formatClock(call.departure, false)}</td>` +
+        `<td class="time">${timeMarkup(call.departure, isEstimated(call.trip.k[call.idx]))}</td>` +
         `<td class="route"><span class="chip-dot" style="--chip:${route.color}"></span>${route.name}</td>` +
         `<td class="dest">${isLast ? `terminates (${stopName(bundle, terminus)})` : `for ${call.trip.h}`}</td>` +
         `<td class="num">${call.trip.n}</td>` +
@@ -66,5 +67,6 @@ export function renderStationPanel(net: Network, code: StopCode, time: number, o
         <tbody>${rows || '<tr><td>no scheduled calls</td></tr>'}</tbody>
       </table>
       <p class="muted small">${calls.length} scheduled calls per day</p>
+      ${estimateNote(marked)}
     </div>`;
 }

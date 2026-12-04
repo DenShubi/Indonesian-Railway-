@@ -2,9 +2,9 @@
  * The hover card over a train, after Mini Tokyo 3D's: the line's colour down one
  * edge, then the line, the service, where it has just been and where it is going.
  */
-import { stopName, type Bundle, type Network } from '../data/bundle';
-import { formatClock } from '../sim/clock';
+import { isEstimated, stopName, type Bundle, type Network } from '../data/bundle';
 import { nextStopAfter, type TrainState } from '../sim/trains';
+import { timeMarkup } from './times';
 
 export interface TrainTooltip {
   /** Place the card above (x, y), in pixels within the map canvas. */
@@ -23,17 +23,19 @@ export function tooltipMarkup(bundle: Bundle, state: TrainState): string {
   const rows: string[] = [];
 
   // Previous and next are stops: the stations a train runs through are not
-  // where it has been or where it is going.
+  // where it has been or where it is going. An estimated time carries its mark,
+  // which the detail card explains.
+  const here = frames[state.nextIndex];
   if (state.dwelling) {
     rows.push(
       `<div class="tip-row"><span class="muted">At:</span> ${esc(stopName(bundle, state.toStop))} ` +
-        `${formatClock(frames[state.nextIndex][1], false)}</div>`,
+        `${timeMarkup(here[1], isEstimated(here))}</div>`,
     );
     const after = nextStopAfter(state.trip, state.nextIndex);
     if (after >= 0) {
       rows.push(
         `<div class="tip-row"><span class="muted">Next stop:</span> ${esc(stopName(bundle, frames[after][3]))} ` +
-          `${formatClock(frames[after][0], false)}</div>`,
+          `${timeMarkup(frames[after][0], isEstimated(frames[after]))}</div>`,
       );
     }
   } else {
@@ -41,18 +43,18 @@ export function tooltipMarkup(bundle: Bundle, state: TrainState): string {
       const previous = frames[state.fromIndex];
       rows.push(
         `<div class="tip-row"><span class="muted">Previous stop:</span> ${esc(stopName(bundle, previous[3]))} ` +
-          `${formatClock(previous[1], false)}</div>`,
+          `${timeMarkup(previous[1], isEstimated(previous))}</div>`,
       );
     }
     rows.push(
       `<div class="tip-row"><span class="muted">Next stop:</span> ${esc(stopName(bundle, state.toStop))} ` +
-        `${formatClock(state.toArrival, false)}</div>`,
+        `${timeMarkup(state.toArrival, isEstimated(here))}</div>`,
     );
   }
 
   return (
     `<div class="tip-line">${esc(route.name)}</div>` +
-    `<div class="tip-row"><span class="badge">Commuter</span> for ${esc(state.trip.h)}</div>` +
+    `<div class="tip-row"><span class="badge">${esc(state.trip.c)}</span> for ${esc(state.trip.h)}</div>` +
     `<div class="tip-row"><span class="muted">Train number:</span> ${esc(state.trip.n)}</div>` +
     rows.join('')
   );

@@ -1,14 +1,26 @@
 import { describe, expect, it } from 'vitest';
 import { assembleShape, buildNetwork } from '../../data/bundle';
-import { DAY, EXPRESS, LOCAL, REAL, STOP, bundleOf, trip } from '../../data/__tests__/fixtures';
+import { isEstimated, isStop } from '../../data/bundle';
+import { DAY, EXPRESS, LOCAL, REAL, STOP, bundleOf, realTrip, trip } from '../../data/__tests__/fixtures';
 import { trainAt } from '../../sim/trains';
 import { renderStationPanel } from '../stationPanel';
 import { tooltipMarkup } from '../tooltip';
+import { ESTIMATE_NOTE } from '../times';
 import { renderTrainPanel } from '../trainPanel';
 
 /** The run numbers a departures board lists. */
 function board(html: string): string[] {
   return [...html.matchAll(/data-trip="([^"]*)"/g)].map((m) => m[1]);
+}
+
+/** How many times are marked estimated. */
+function marks(html: string): number {
+  return html.split('≈&nbsp;').length - 1;
+}
+
+/** The route diagram's rows, as markup. */
+function rows(html: string): string[] {
+  return [...html.matchAll(/<li class="tl[^"]*">(.*?)<\/li>/g)].map((m) => m[1]);
 }
 
 /** The route diagram's rows, name and whether each is marked done. */
@@ -34,17 +46,40 @@ describe('the tooltip', () => {
     const state = trainAt(b.trips[0], assembleShape(b, b.trips[0]), 630)!;
     expect(tooltipMarkup(b, state)).toContain('Next stop:</span> Charlie');
   });
+
+  it('badges a run with its own category and marks an estimated time', () => {
+    const b = bundleOf([trip('9', LOCAL().g, LOCAL().k, { c: 'Barang' })]);
+    const state = trainAt(b.trips[0], assembleShape(b, b.trips[0]), 630)!;
+    const html = tooltipMarkup(b, state);
+    expect(html).toContain('<span class="badge">Barang</span>');
+    expect(html).not.toContain('Commuter');
+    expect(html).toContain('Charlie <span class="muted">≈&nbsp;00:21</span>');
+  });
 });
 
 describe('the train panel', () => {
-  it('marks a pass done only once the train has run through it', () => {
+  const NET = buildNetwork(REAL);
+  const stateOf = (n: string, time: number) => {
+    const t = realTrip(n);
+    const state = trainAt(t, assembleShape(REAL, t), time);
+    if (!state) throw new Error(`${n} is not running at ${time}`);
+    return state;
+  };
+
+  it('lists only stops in the route diagram', () => {
+    // KA 1 Anggrek runs through Tandes, its first station out of Surabaya Pasarturi.
+    const html = renderTrainPanel(NET, stateOf('1', 29700), 29700, false);
+    expect(html).not.toContain('Tandes');
+    expect(diagram(html).map(([name]) => name)).toEqual(
+      realTrip('1').k.filter(isStop).map((k) => REAL.stops[k[3]].n),
+    );
+  });
+
+  it('leaves an express\'s passes out of the diagram', () => {
     const b = bundleOf([EXPRESS()]);
-    const net = buildNetwork(b);
     const express = b.trips[0];
-    const at = (time: number) => diagram(renderTrainPanel(net, trainAt(express, assembleShape(b, express), time)!, time, false));
-    expect(at(300)).toEqual([['Alpha', true], ['Bravo', false], ['Charlie', false], ['Delta', false]]);
-    expect(at(900)).toEqual([['Alpha', true], ['Bravo', true], ['Charlie', false], ['Delta', false]]);
-    expect(at(1500)).toEqual([['Alpha', true], ['Bravo', true], ['Charlie', true], ['Delta', false]]);
+    const html = renderTrainPanel(buildNetwork(b), trainAt(express, assembleShape(b, express), 900)!, 900, false);
+    expect(diagram(html)).toEqual([['Alpha', true], ['Delta', false]]);
   });
 
   it('marks a stop done once left, and the one stood at while dwelling', () => {
@@ -54,6 +89,49 @@ describe('the train panel', () => {
     const at = (time: number) => diagram(renderTrainPanel(net, trainAt(local, assembleShape(b, local), time)!, time, false));
     expect(at(630)).toEqual([['Alpha', true], ['Bravo', true], ['Charlie', false], ['Delta', false]]);
     expect(at(900)).toEqual([['Alpha', true], ['Bravo', true], ['Charlie', false], ['Delta', false]]);
+    expect(at(1290)).toEqual([['Alpha', true], ['Bravo', true], ['Charlie', true], ['Delta', false]]);
+  });
+
+  it('marks an estimated time as estimated', () => {
+    // KA 1000, a Bogor line run, prints no time at Tebet and the other small stops.
+    const html = renderTrainPanel(NET, stateOf('1000', 19000), 19000, false);
+    expect(html).toContain('≈');
+    const marked = rows(html).map((row) => row.includes('≈'));
+    expect(marked).toEqual(realTrip('1000').k.filter(isStop).map(isEstimated));
+    expect(marked.filter(Boolean)).toHaveLength(8);
+    expect(html.split(ESTIMATE_NOTE)).toHaveLength(2);   // explained once
+  });
+
+  it('marks exactly the estimated rows, in the muted style', () => {
+    const b = bundleOf([LOCAL()]);
+    const local = b.trips[0];
+    const html = renderTrainPanel(buildNetwork(b), trainAt(local, assembleShape(b, local), 630)!, 630, false);
+    expect(rows(html).map((row) => row.includes('≈'))).toEqual([false, false, true, false]);
+    expect(rows(html)[2]).toContain('<span class="muted">≈&nbsp;00:21</span>');
+    // Under way from Bravo, the next stop is Charlie, whose time is estimated:
+    // the status line says so too.
+    const moving = renderTrainPanel(buildNetwork(b), trainAt(local, assembleShape(b, local), 700)!, 700, false);
+    expect(moving).toMatch(/Next stop <strong>Charlie<\/strong> <span class="muted"><span class="muted">≈&nbsp;00:21<\/span>/);
+  });
+
+  it('puts no mark and no explanation on a run whose times are all printed', () => {
+    const b = bundleOf([EXPRESS()]);
+    const express = b.trips[0];
+    const html = renderTrainPanel(buildNetwork(b), trainAt(express, assembleShape(b, express), 900)!, 900, false);
+    expect(html).not.toContain('≈');
+    expect(html).not.toContain(ESTIMATE_NOTE);
+  });
+
+  it('badges a run with its own category', () => {
+    expect(renderTrainPanel(NET, stateOf('1', 29700), 29700, false)).toContain('<span class="badge">Argo</span>');
+    expect(renderTrainPanel(NET, stateOf('1000', 19000), 19000, false)).toContain(
+      '<span class="badge">Commuter Line Daop 1 Jak</span>',
+    );
+    const b = bundleOf([trip('9', LOCAL().g, LOCAL().k, { c: 'Barang' })]);
+    const freight = b.trips[0];
+    const html = renderTrainPanel(buildNetwork(b), trainAt(freight, assembleShape(b, freight), 630)!, 630, false);
+    expect(html).toContain('<span class="badge">Barang</span>');
+    expect(html).not.toContain('Commuter');
   });
 });
 
@@ -105,5 +183,14 @@ describe('the departures board', () => {
     expect(board(renderStationPanel(net2, 'B', 23 * 3600))).toEqual(['late', 'overnight', 'early']);
     // At 00:10 the overnight run's call at 00:20 is next, not last.
     expect(board(renderStationPanel(net2, 'B', 600))).toEqual(['overnight', 'early', 'late']);
+  });
+
+  it('marks an estimated departure and explains the mark once', () => {
+    const b = bundleOf([LOCAL(), trip('3', LOCAL().g, LOCAL().k.map((k) => [k[0] + 900, k[1] + 900, k[2], k[3], k[4]]))]);
+    const html = renderStationPanel(buildNetwork(b), 'C', 0);
+    expect(marks(html)).toBe(2);
+    expect(html).toContain('<span class="muted">≈&nbsp;00:22</span>');
+    expect(html.split(ESTIMATE_NOTE)).toHaveLength(2);
+    expect(renderStationPanel(buildNetwork(b), 'B', 0)).not.toContain('≈');
   });
 });
