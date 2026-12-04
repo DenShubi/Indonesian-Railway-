@@ -415,8 +415,13 @@ POINTS: dict[str, dict[str, Point]] = {
             (-7.021886, 110.517772),
             (('TGG', '*', '*'), ('*', '*', 'TGG')),
             "the junction where the Gundih line comes in: BBG-TGG 12.237 (11.612), "
-            "BBG-ATA 6.251 (5.976), unchanged. Tanggung - Brumbung - Alastua is "
-            "18.488 km against 11.612 + 6.856 = 18.468 through the station",
+            "BBG-ATA 6.251 (5.976), unchanged. Tanggung - Brumbung - Alastua routes "
+            "18.488 km against 17.588 on the Gundih trains' own corridor (Alastua "
+            "156.966, Tanggung 174.554), 0.900 km or 5.1% long. That is the length "
+            "of the two segments, not a detour at the joint: the joint is 0 m off "
+            "the direct Tanggung - Alastua route and turns 5 degrees. (An earlier "
+            "note set 18.468 against it, adding 11.612 from this corridor to 6.856 "
+            "from the carried-forward Gambringan one: two corridors' km)",
             {'ATA': 6.251, 'TGG': 12.237}),
     },
     # Cirebon Prujakan. The marker is on the Cirebon - Kroya line; the
