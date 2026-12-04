@@ -14,7 +14,8 @@ import networkx as nx
 import pytest
 
 from conftest import committed
-from scripts.build_shapes import (build_graph, build_segments, hav, length_m, rdp,
+from scripts.build_shapes import (MAXJUMP, build_graph, build_segments, check_keys, hav,
+                                  length_m, rdp, route_library,
                                   rdp_tolerance, route_between, route_segment_reporting,
                                   run_segments, segment_key, table_kms, sharp_turns,
                                   joint_turn, REVERSALS, SHORT, SNAP, SNAP_M)
@@ -257,7 +258,8 @@ def test_the_high_speed_line_is_left_out_of_the_graph(tmp_path):
         {'properties': {'name': 'Jalur Kereta Api Bogor\u2013Padalarang'},
          'geometry': {'type': 'LineString', 'coordinates': [(107.0, -6.8), (107.01, -6.8)]}},
         {'properties': {'name': 'Jalur Kereta Cepat Jakarta\u2013Bandung'},
-         'geometry': {'type': 'LineString', 'coordinates': [(107.01, -6.8001), (107.1, -6.8)]}},
+         'geometry': {'type': 'LineString',
+                      'coordinates': [(107.01, -6.8001), (107.02, -6.8), (107.03, -6.8)]}},
     ]}))
     g, _, _ = build_graph(path, 'test')
     assert set(g.nodes()) == {(-6.8, 107.0), (-6.8, 107.01)}
@@ -294,3 +296,121 @@ def test_the_two_known_short_segments_are_allowed_both_ways():
     for a, b in [('SDT', 'SBE'), ('SBE', 'SDT')]:
         assert route_segment_reporting(g, where, a, b, kms=[5.74])[1] is None
     assert set(SHORT) == {frozenset(('SDT', 'SBE')), frozenset(('GM', 'KRL'))}
+
+
+def u_route(gap_km, length_km):
+    """A graph of one track from A to B, `gap_km` apart, that runs `length_km` round."""
+    side = (length_km - gap_km) / 2 / 111.195
+    gap = gap_km / 111.195
+    corners = [(0.0, 0.0), (side, 0.0), (side, gap), (0.0, gap)]
+    pts = [(la0 + (la1 - la0) * i / 50, lo0 + (lo1 - lo0) * i / 50)
+           for (la0, lo0), (la1, lo1) in zip(corners, corners[1:]) for i in range(50)]
+    pts.append(corners[-1])
+    return line_graph(pts), {'A': pts[0], 'B': pts[-1]}
+
+
+@pytest.mark.parametrize('times, kept', [(1.4, True), (1.55, True), (1.65, False)])
+def test_the_guard_allows_half_as_much_again_as_the_tables_and_a_kilometre(times, kept):
+    # The bound for 10 km in the tables is 10 * 1.5 + 1 = 16 km.
+    g, where = u_route(1.0, 10 * times)
+    assert (route_segment_reporting(g, where, 'A', 'B', kms=[10.0])[1] is None) == kept
+
+
+def test_the_guard_judges_by_the_largest_km_the_tables_print():
+    g, where = u_route(1.0, 15.5)
+    assert route_segment_reporting(g, where, 'A', 'B', kms=[5.0, 10.0])[1] is None
+
+
+@pytest.mark.parametrize('length, kept', [(11.5, True), (12.5, False)])
+def test_with_no_table_the_guard_allows_twice_the_straight_line_and_two_km(length, kept):
+    # A 5 km gap: the bound is 5 * 2 + 2 = 12 km.
+    g, where = u_route(5.0, length)
+    assert (route_segment_reporting(g, where, 'A', 'B')[1] is None) == kept
+
+
+def test_a_route_well_under_the_tables_but_inside_the_bound_is_kept():
+    # The lower bound for 10 km is 10 * 0.75 - 0.5 = 7 km.
+    for length, kept in [(7.2, True), (6.8, False)]:
+        g, where = u_route(1.0, length)
+        assert (route_segment_reporting(g, where, 'A', 'B', kms=[10.0])[1] is None) == kept
+
+
+def test_two_stations_on_one_node_are_not_a_segment(capsys):
+    g = line_graph([(0.0, 0.0), (0.0, 0.01)])
+    _, why = route_segment_reporting(g, {'A': (0.0, 0.0), 'B': (0.0, 0.0001)}, 'A', 'B')
+    assert 'one node' in why and 'A>B' in capsys.readouterr().out
+
+
+@pytest.mark.parametrize('metres, kept', [(4900, True), (5100, False)])
+def test_maxjump_is_five_kilometres(tmp_path, metres, kept):
+    # Above the longest real edge, 3,631 m; a way jumping farther is broken.
+    way = [(110.0, -7.0), (110.0 + metres / 110370, -7.0)]
+    g, _, _ = build_graph(write_ways(tmp_path, [way + [(way[1][0] + 0.001, -7.0)]]), 'test')
+    assert g.has_edge((-7.0, 110.0), (-7.0, round(way[1][0], 6))) == kept
+
+
+def test_maxjump_is_above_every_edge_the_cache_maps():
+    path = ROOT / 'data' / 'osm' / 'java' / 'rail.geojson'
+    if not path.exists():
+        committed(path, 'scripts/fetch_osm.py java')
+    longest = max(hav((a[1], a[0]), (b[1], b[0]))
+                  for f in json.loads(path.read_text(encoding='utf-8'))['features']
+                  for a, b in zip(f['geometry']['coordinates'], f['geometry']['coordinates'][1:]))
+    assert 3600 < longest < MAXJUMP <= 5000
+
+
+def test_a_stitched_edge_weighs_its_length(tmp_path):
+    # Two ways whose ends are 20 m apart are joined, and the join is 20 m long.
+    a = [(110.0, -7.0), (110.01, -7.0)]
+    b = [(110.01 + 20 / 110370, -7.0), (110.02, -7.0)]
+    g, _, _ = build_graph(write_ways(tmp_path, [a, b]), 'test')
+    u, v = (-7.0, 110.01), (-7.0, round(110.01 + 20 / 110370, 6))
+    assert g[u][v]['weight'] == pytest.approx(hav(u, v)) and hav(u, v) > 15
+
+
+def test_simplification_keeps_both_ends_with_nothing_pinned():
+    assert rdp(PTS, 60.0, LAT0, pinned=set()) == [PTS[0], PTS[-1]]
+
+
+def test_rdp_tolerance_rises_in_a_straight_line_between_20_and_300_km():
+    assert rdp_tolerance(160) == pytest.approx(34.0)
+
+
+def test_a_pair_s_reverse_is_its_track_reversed_and_routed_once():
+    track = [(0.0, 0.001 * i) for i in range(20)]
+    g = line_graph(track)
+    where = {'A': track[0], 'B': track[-1]}
+    full, lines, once, failed = route_library(
+        g, where, build_segments([['A', 'B'], ['B', 'A']]), {})
+    assert once == ['A>B'] and failed == []
+    assert full['B>A'] == full['A>B'][::-1] and lines['B>A'] == lines['A>B'][::-1]
+    assert full['A>B'][0] == track[0]
+
+
+def test_keys_that_do_not_give_back_a_run_s_stations_fail():
+    check_keys({'1': ['A', 'B', 'C']}, {'1': ['A>B', 'B>C']})
+    with pytest.raises(SystemExit, match='run 1'):
+        check_keys({'1': ['A', 'B', 'C']}, {'1': ['A>B', 'C>B']})
+    with pytest.raises(SystemExit, match='run 1'):
+        check_keys({'1': ['A', 'B', 'C']}, {'1': ['A>B']})
+
+
+def table_km_of(runs_path=ROOT / 'data' / 'gapeka' / 'network.json'):
+    if not runs_path.exists():
+        committed(runs_path, 'scripts/parse_gapeka.py')
+    network = json.loads(runs_path.read_text(encoding='utf-8'))
+    return table_kms(network['corridors'], network['pairs'])
+
+
+def test_every_committed_segment_is_close_to_its_table_km(outputs):
+    # Tighter than the guard: the worst trusted segment is 1.24 times its table
+    # km and 0.66 km over it, and the shortest 0.76 times.
+    _, _, lines = outputs
+    tables = table_km_of()
+    for key, pts in lines.items():
+        a, b = key.split('>')
+        kms = tables.get((a, b))
+        if not kms or frozenset((a, b)) in SHORT:
+            continue
+        km = pts[-1][3]
+        assert min(kms) * 0.75 - 0.5 <= km <= max(kms) * 1.3 + 0.6, (key, km, kms)

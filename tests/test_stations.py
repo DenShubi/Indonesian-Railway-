@@ -569,3 +569,40 @@ def test_every_edge_build_graph_makes_weighs_at_least_its_haversine_length(tmp_p
     g, _, _ = build_graph(path, 'test')
     assert g.has_edge((-6.0, 110.01), (-6.0, 110.05))
     assert all(d['weight'] >= hav(u, v) for u, v, d in g.edges(data=True))
+
+
+def test_a_ref_fifty_km_from_its_only_neighbour_fails():
+    # FAR_KM is 30: twice the farthest a right station lies from its nearest
+    # neighbour, Ciledug from Sindanglaut at 15.2 km.
+    with pytest.raises(SystemExit, match=r'X .*km from its nearest neighbour A'):
+        build(codes={'X': 'Ex'}, osm=[osm('X', 'Ex', 0.0, 0.45)],
+              neighbours={'X': ['A']}, placed={'A': (0.0, 0.0)})
+
+
+def test_a_detour_between_close_neighbours_is_scored_against_a_kilometre():
+    # A and B are 200 m apart and X 300 m off the line between them: 0.43 km
+    # out of the way, which over a 1 km floor is a detour of 0.43, not 2.2.
+    rows = build(codes={'X': 'Ex'}, osm=[osm('X', 'Ex', 0.0027, 0.0009)],
+                 placed={'A': (0.0, 0.0), 'B': (0.0, 0.0018)}, runs=[run('A', 'X', 'B')])
+    assert rows['X']['source'] == 'osm-ref'
+
+
+def test_a_km_post_whose_route_is_a_third_over_the_table_is_not_used():
+    # 33.4 km of track against a 25 km span: 34% over, past KM_SLACK's 10%.
+    track = [(0.0, 110.0 + i / 100) for i in range(31)]
+    corridor = {'name': 'A - B', 'stations': [['A', 0.0], ['X', 10.0], ['B', 25.0]]}
+    with pytest.raises(SystemExit, match='X .*routed'):
+        build(codes={'A': 'Aa', 'X': 'Ex', 'B': 'Bee'},
+              osm=[osm('A', 'Aa', *track[0]), osm('B', 'Bee', *track[-1])],
+              corridors=[corridor], graph=line_graph(track))
+
+
+@pytest.mark.parametrize('osm_name, printed', [('Tugu', 'Yogyakarta'), ('Yogyakarta', 'Tugu')])
+def test_a_station_a_ref_took_is_held_under_both_its_names(osm_name, printed):
+    # YK takes OSM's station by ref, under OSM's name and its printed one. XX,
+    # printed "Yogyakarta", must not then take that station's platform, which
+    # the extra cache names "Yogyakarta", whichever of the two names it was.
+    platform = osm('', 'Yogyakarta', -7.7895, 110.3635)
+    with pytest.raises(SystemExit, match='XX'):
+        build(codes={'YK': printed, 'XX': 'Yogyakarta'},
+              osm=[osm('YK', osm_name, -7.7892387, 110.3634648)], extra=[platform])

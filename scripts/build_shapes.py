@@ -235,10 +235,10 @@ def rdp(pts, eps, lat0, pinned):
 # times STRAIGHT_GUARD, plus STRAIGHT_GUARD_KM. A* agreeing with Dijkstra cannot
 # see a detour, since the detour is the shortest path: it took this guard to
 # catch Cipunegara-Pegadenbaru routed 653 km against the tables' 7.29. On the
-# committed caches the worst a trusted route comes to is 1.27 times its table
-# km (Surabaya Kota - Sidotopo) and 1.24 km over it (Brumbung - Tanggung); where
-# the tables are silent, 1.57 times its straight line and 1.92 km over it, on
-# the Padalarang mountain line between Cikadongdong and Cisomang.
+# committed caches the worst a trusted route comes to is 1.24 times its table
+# km (Jakarta Kota - Kampungbandan) and 0.66 km over it (Brumbung - Tegowanu);
+# where the tables are silent, 1.57 times its straight line and 1.92 km over
+# it, on the Padalarang mountain line between Cikadongdong and Cisomang.
 TABLE_GUARD, TABLE_GUARD_KM = 0.5, 1.0
 STRAIGHT_GUARD, STRAIGHT_GUARD_KM = 2.0, 2.0
 # The guard's other side: a route shorter than the smallest km the tables print
@@ -443,7 +443,8 @@ def route_segment_reporting(g, where, a, b, kms=None):
                f'across a {gap / 1000:.2f} km gap')
         print(f'  !! {key}: {why}; drawn straight')
         return [na, nb], why
-    if kms and frozenset((a, b)) not in SHORT and             length < (min(kms) * SHORT_GUARD - SHORT_GUARD_KM) * 1000:
+    short = kms and length < (min(kms) * SHORT_GUARD - SHORT_GUARD_KM) * 1000
+    if short and frozenset((a, b)) not in SHORT:
         why = f'its track runs only {length / 1000:.3f} km against {against}'
         print(f'  !! {key}: {why}')
         return path, why
@@ -502,6 +503,40 @@ def _both(key, library):
     return f'{key} and {back}' if back in library else key
 
 
+def route_library(g, ends, library, tables):
+    """Route and simplify every segment of `library` (key -> (a, b)).
+
+    Returns (full, lines, once, failed): each key's routed track and its
+    simplified line, the keys actually routed, and (keys, why) for each that
+    failed its guard. A pair's reverse is the routed track reversed, never
+    routed again, so the two directions cannot disagree.
+    """
+    full, lines, once, failed = {}, {}, [], []
+    for key in sorted(library):
+        a, b = library[key]
+        back = segment_key(b, a)
+        if back in full:            # the same track, the other way
+            full[key], lines[key] = full[back][::-1], lines[back][::-1]
+            continue
+        once.append(key)
+        path, why = route_segment_reporting(g, ends, a, b, tables.get((a, b)))
+        if why:
+            failed.append((_both(key, library), why))
+        full[key] = path
+        lat0 = math.radians(sum(p[0] for p in path) / len(path))
+        lines[key] = rdp(path, rdp_tolerance(length_m(path) / 1000), lat0,
+                         pinned={path[0], path[-1]})
+    return full, lines, once, failed
+
+
+def check_keys(sequences: dict, keys: dict) -> None:
+    """SystemExit unless each run's keys, end to end, give back its printed stations."""
+    for no, codes in sequences.items():
+        ks = keys.get(no, [])
+        if not ks or [k.split('>')[0] for k in ks] + [ks[-1].split('>')[1]] != codes:
+            raise SystemExit(f'run {no}: its segment keys do not give back its stations')
+
+
 def main() -> None:
     t0 = time.perf_counter()
     runs = _load(D / 'gapeka' / 'timetables.json', 'scripts/parse_gapeka.py')['runs']
@@ -532,21 +567,8 @@ def main() -> None:
     tables = table_kms(network['corridors'], network.get('pairs', ()))
     users = Counter(k for ks in keys.values() for k in ks)
 
-    full, lines, failed, once = {}, {}, [], []
-    for key in sorted(library):
-        a, b = library[key]
-        back = segment_key(b, a)
-        if back in full:            # the same track, the other way
-            full[key], lines[key] = full[back][::-1], lines[back][::-1]
-            continue
-        once.append(key)
-        path, why = route_segment_reporting(g, ends, a, b, tables.get((a, b)))
-        if why:
-            failed.append((_both(key, library), why))
-        full[key] = path
-        lat0 = math.radians(sum(p[0] for p in path) / len(path))
-        lines[key] = rdp(path, rdp_tolerance(length_m(path) / 1000), lat0,
-                         pinned={path[0], path[-1]})
+    full, lines, once, failed = route_library(g, ends, library, tables)
+    check_keys(sequences, keys)
     t2 = time.perf_counter()
 
     print('\nstations farther than {:.0f} m from any track:'.format(FAR_M))
@@ -622,11 +644,6 @@ def main() -> None:
                          'to trust, and nothing was written:\n'
                          + '\n'.join([f'  {k}: {why}' for k, why in failed]
                                       + [f'  {t}' for t in turned]))
-
-    for no, codes in sequences.items():
-        ks = keys[no]
-        if [k.split('>')[0] for k in ks] + [ks[-1].split('>')[1]] != codes:
-            raise SystemExit(f'run {no}: its segment keys do not give back its stations')
 
     points = 0
     with open(G / 'segments.txt', 'w', newline='', encoding='utf-8') as fh:
