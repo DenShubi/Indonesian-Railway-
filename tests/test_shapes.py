@@ -17,7 +17,7 @@ from conftest import committed
 from scripts.build_shapes import (build_graph, build_segments, hav, length_m, rdp,
                                   rdp_tolerance, route_between, route_segment_reporting,
                                   run_segments, segment_key, table_kms, sharp_turns,
-                                  joint_turn, REVERSALS, SNAP, SNAP_M)
+                                  joint_turn, REVERSALS, SHORT, SNAP, SNAP_M)
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
@@ -277,3 +277,20 @@ def test_no_committed_segment_or_joint_turns_round_but_the_named_reversals(outpu
             seen.add((a, s, b))
             turned = joint_turn(track[f'{a}>{s}'], track[f'{s}>{b}']) > 100
             assert turned == ((a, s, b) in REVERSALS), (a, s, b)
+
+
+def test_a_route_far_shorter_than_the_tables_fails_the_guard(capsys):
+    # A third Sidotopo - Benteng would fail rather than print.
+    g = line_graph([(0.0, 0.0), (0.0, 0.0213)])            # 2.37 km
+    where = {'A': (0.0, 0.0), 'B': (0.0, 0.0213)}
+    route, why = route_segment_reporting(g, where, 'A', 'B', kms=[5.74])
+    assert 'A>B' in capsys.readouterr().out and 'only 2.368 km' in why
+    assert len(route) == 2                                  # kept, not straightened
+
+
+def test_the_two_known_short_segments_are_allowed_both_ways():
+    g = line_graph([(0.0, 0.0), (0.0, 0.0213)])
+    where = {'SDT': (0.0, 0.0), 'SBE': (0.0, 0.0213)}
+    for a, b in [('SDT', 'SBE'), ('SBE', 'SDT')]:
+        assert route_segment_reporting(g, where, a, b, kms=[5.74])[1] is None
+    assert set(SHORT) == {frozenset(('SDT', 'SBE')), frozenset(('GM', 'KRL'))}

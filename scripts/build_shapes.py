@@ -241,6 +241,25 @@ def rdp(pts, eps, lat0, pinned):
 # the Padalarang mountain line between Cikadongdong and Cisomang.
 TABLE_GUARD, TABLE_GUARD_KM = 0.5, 1.0
 STRAIGHT_GUARD, STRAIGHT_GUARD_KM = 2.0, 2.0
+# The guard's other side: a route shorter than the smallest km the tables print
+# for the pair, times SHORT_GUARD, less SHORT_GUARD_KM, is not the line they
+# measure either. SHORT names the pairs known to be short, with why; the guard
+# applies both ways round. The shortest trusted route comes to 0.76 of its table
+# km (Surabaya Kota - Segitigamesigit, 1.117 against 1.460).
+SHORT_GUARD, SHORT_GUARD_KM = 0.75, 0.5
+SHORT = {
+    frozenset(('SDT', 'SBE')):
+        "unexplained: 2.366 km against 5.740. Sidotopo agrees with the tables from "
+        "Gubeng to 48 m; Benteng's point is a station node and a station building "
+        "within 20 m; and the cache has a continuous 'Jalur Kereta Api Surabaya "
+        "Gubeng-Benteng' to within 13 m of it. More track could only shorten the "
+        "route, so missing spurs cannot explain it. Trains take 10-11 minutes, "
+        "which fits the tables' km better than the route's",
+    frozenset(('GM', 'KRL')):
+        "missing track: Karangtalun is 1,358 m from any track in the cache, so the "
+        "segment ends at the nearest node on the Cilacap branch, 1.467 km from "
+        "Gumilir against the tables' 3.407",
+}
 # Reported, not failed: a segment this far, relatively, from its table km.
 TABLE_SLACK = 0.25
 # Reported, not failed: a station this far from the nearest track.
@@ -395,7 +414,9 @@ def route_segment_reporting(g, where, a, b, kms=None):
     A pair no track joins, or whose route is longer than the detour guard's
     bound, is printed by key with its gap and given the straight line between
     its snapped ends, so the caller can name it: it is never drawn silently.
-    `kms` is what the distance tables print for the pair, if anything.
+    A route far shorter than the tables' km, and not named in SHORT, keeps its
+    track but is printed and given a why too. `kms` is what the distance
+    tables print for the pair, if anything.
     """
     key = segment_key(a, b)
     na, nb = nearest_node(g, where[a]), nearest_node(g, where[b])
@@ -422,6 +443,10 @@ def route_segment_reporting(g, where, a, b, kms=None):
                f'across a {gap / 1000:.2f} km gap')
         print(f'  !! {key}: {why}; drawn straight')
         return [na, nb], why
+    if kms and frozenset((a, b)) not in SHORT and             length < (min(kms) * SHORT_GUARD - SHORT_GUARD_KM) * 1000:
+        why = f'its track runs only {length / 1000:.3f} km against {against}'
+        print(f'  !! {key}: {why}')
+        return path, why
     return path, None
 
 
@@ -559,6 +584,8 @@ def main() -> None:
             off += 1
             print(f'  {_both(key, library)}: routed {km:.3f} km, tables {table:.3f} km '
                   f'({km / table - 1:+.0%}); {users[key]} runs')
+        if frozenset(library[key]) in SHORT:
+            print(f'      allowed short: {SHORT[frozenset(library[key])]}')
     if not off:
         print('  none')
     print(f'  ({tabled} of {len(once)} track segments have a table km)')
