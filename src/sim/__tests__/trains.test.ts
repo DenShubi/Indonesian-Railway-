@@ -15,8 +15,10 @@ import {
 import {
   EASE_KM,
   activeTrains,
+  buildMotion,
   buildTimeIndex,
-  legDistance,
+  motionDistance,
+  motionOf,
   secondsToNextDeparture,
   trainAt,
   tripsAround,
@@ -42,39 +44,92 @@ function frameAt(t: BundleTrip, code: string) {
   return frame;
 }
 
-describe('legDistance', () => {
-  it('starts at 0 and ends at the leg length, whatever the ends', () => {
-    for (const [from, to] of [[true, true], [true, false], [false, true], [false, false]]) {
-      expect(legDistance(7, 300, from, to, 0)).toBe(0);
-      expect(legDistance(7, 300, from, to, 300)).toBe(7);
-      expect(legDistance(7, 300, from, to, 300 - 1e-6)).toBeCloseTo(7, 6);
-      expect(legDistance(7, 300, from, to, 1e-6)).toBeCloseTo(0, 6);
-    }
+/** Speed in km/h over the second after `time`. */
+function speedAfter(bundle: Bundle, t: BundleTrip, time: number): number {
+  return (distanceAt(bundle, t, time + 1) - distanceAt(bundle, t, time)) * 3600;
+}
+
+/** A trip of stops and passes, ten minutes and `kms[i]` km a leg, on the fixture line. */
+function stretch(kinds: number[], legs: [number, number][]): BundleTrip {
+  let time = 0;
+  let km = 0;
+  const k: [number, number, number, string, number][] = [[0, 0, 0, 'A', kinds[0]]];
+  legs.forEach(([length, span], i) => {
+    time += span;
+    km += length;
+    k.push([time, time, km, 'ABCD'[i + 1], kinds[i + 1]]);
+  });
+  return trip('S', ['A>B', 'B>C', 'C>D'].slice(0, legs.length), k);
+}
+
+describe('the motion between two stops', () => {
+  it('stands still at each stop, and is at every keyframe at its time', () => {
+    const m = buildMotion(EXPRESS());
+    for (const [arr, , km] of EXPRESS().k) expect(motionDistance(m, arr)).toBeCloseTo(km, 9);
+    expect(motionDistance(m, -10)).toBe(0);
+    expect(motionDistance(m, 1e6)).toBe(30);
+    expect(m.v[0]).toBe(0);
+    expect(m.v[m.v.length - 1]).toBe(0);
   });
 
-  it('runs at constant speed between two passes', () => {
-    expect(legDistance(10, 600, false, false, 150)).toBeCloseTo(2.5, 9);
-    expect(legDistance(10, 600, false, false, 450)).toBeCloseTo(7.5, 9);
+  it('is the trapezoid it always was between two stops with no pass between', () => {
+    // Ten km in ten minutes, stop to stop: uniform acceleration over EASE_KM to
+    // (10 + 2 EASE_KM) / 600 km/s, held, and uniform braking over EASE_KM.
+    const m = buildMotion(stretch([STOP, STOP], [[10, 600]]));
+    const cruise = (10 + 2 * EASE_KM) / 600;
+    const tEase = (2 * EASE_KM) / cruise;
+    expect(EASE_KM).toBe(2);
+    expect(motionDistance(m, tEase)).toBeCloseTo(EASE_KM, 9);
+    expect(motionDistance(m, tEase / 2)).toBeCloseTo(EASE_KM / 4, 9);
+    expect(motionDistance(m, 300)).toBeCloseTo(5, 9);
+    expect(motionDistance(m, 600 - tEase / 2)).toBeCloseTo(10 - EASE_KM / 4, 9);
+    // A 3 km hop accelerates for half its length and brakes for the rest.
+    const hop = buildMotion(stretch([STOP, STOP], [[3, 300]]));
+    expect(motionDistance(hop, 150)).toBeCloseTo(1.5, 9);
+    expect(motionDistance(hop, 75)).toBeCloseTo(0.375, 9);
   });
 
-  it('eases over EASE_KM at a stop, or half the leg when it is shorter', () => {
-    // Leaving a stop: the first EASE_KM take twice as long per km as cruising.
-    const v = (10 + EASE_KM) / 600;
-    const tIn = (2 * EASE_KM) / v;
-    expect(legDistance(10, 600, true, false, tIn)).toBeCloseTo(EASE_KM, 9);
-    expect(legDistance(10, 600, true, false, tIn / 2)).toBeCloseTo(EASE_KM / 4, 9);
-    // A 3 km hop between stops accelerates for half its length and brakes for the rest.
-    expect(legDistance(3, 300, true, true, 150)).toBeCloseTo(1.5, 9);
+  it('eases away from a stop over EASE_KM even when a pass comes next', () => {
+    // A to B, 10 km in 600 s, B a pass: c = (10 + EASE_KM) / 600 km/s, reached
+    // EASE_KM out after 2 EASE_KM / c seconds of uniform acceleration.
+    const express = EXPRESS();
+    const m = buildMotion(express);
+    const cruise = (10 + EASE_KM) / 600;
+    const tEase = (2 * EASE_KM) / cruise;
+    expect(motionDistance(m, tEase)).toBeCloseTo(EASE_KM, 9);
+    expect(motionDistance(m, tEase / 2)).toBeCloseTo(EASE_KM / 4, 9);
+    expect(motionDistance(m, tEase / 4)).toBeCloseTo(EASE_KM / 16, 9);
+    expect(m.v[1]).toBeCloseTo(cruise, 12);
+    // In numbers: 72 km/h, 2 km out, 200 s after leaving.
+    expect(motionDistance(m, 200)).toBeCloseTo(2, 9);
+    expect(motionDistance(m, 100)).toBeCloseTo(0.5, 9);
   });
 
-  it('never goes backwards', () => {
-    for (const [from, to] of [[true, true], [true, false], [false, true], [false, false]]) {
-      let last = 0;
-      for (let tau = 0; tau <= 120; tau += 0.5) {
-        const x = legDistance(1.3, 120, from, to, tau);
-        expect(x).toBeGreaterThanOrEqual(last);
-        last = x;
+  it('never goes backwards, on any real run', () => {
+    const bad: string[] = [];
+    for (const t of REAL.trips) {
+      const m = motionOf(t);
+      for (let i = 1; i < m.t.length; i++) {
+        // Fritsch and Carlson's condition for the piece to be monotone: time
+        // rising, km not falling, and the speed at either end at most three
+        // times the piece's average (so zero through a dwell).
+        const d = (m.x[i] - m.x[i - 1]) / (m.t[i] - m.t[i - 1]);
+        if (!(m.t[i] > m.t[i - 1] && d >= 0 && m.v[i] >= 0 && m.v[i - 1] <= 3 * d + 1e-12 && m.v[i] <= 3 * d + 1e-12)) {
+          bad.push(`KA ${t.n} knot ${i}`);
+        }
       }
+    }
+    expect(bad).toEqual([]);
+  });
+
+  it('never goes backwards between samples, through a pass far slower than its neighbours', () => {
+    const t = stretch([STOP, PASS, PASS, STOP], [[10, 300], [1, 600], [10, 300]]);
+    const m = buildMotion(t);
+    let last = 0;
+    for (let s = 0; s <= 1200; s += 0.5) {
+      const x = motionDistance(m, s);
+      expect(x).toBeGreaterThanOrEqual(last);
+      last = x;
     }
   });
 });
@@ -83,13 +138,25 @@ describe('easing only at stops', () => {
   it('does not brake at a pass', () => {
     const b = bundleOf([EXPRESS()]);
     const express = b.trips[0];
-    const before = speedAt(b, express, 600 - 120);
-    const at = speedAt(b, express, 600);
-    expect(Math.abs(before - at) / before).toBeLessThan(0.02);
-    // Each leg holds its own speed, so leaving B the train runs at B>C's, which
-    // here is slower: A>B spent part of its ten minutes getting up to speed.
-    // A change of speed at a pass, never a stop.
-    expect(speedAt(b, express, 600 + 120)).toBeCloseTo(60, 6);
+    const before = speedAt(b, express, 600);
+    const after = speedAfter(b, express, 600);
+    // No step, and no slowing below the slower of the two legs' averages.
+    expect(Math.abs(before - after) / before).toBeLessThan(0.01);
+    expect(before).toBeGreaterThan(60);
+    expect(trainAt(express, assembleShape(b, express), 600)!.dwelling).toBe(false);
+  });
+
+  it('changes speed across a pass gradually, not in a step', () => {
+    // Twenty km in ten minutes, then ten in ten: 120 km/h, then 60. A pass
+    // used to step from one to the other; now the speed at the pass lies
+    // between them and is the same either side.
+    const b = bundleOf([stretch([STOP, PASS, STOP], [[20, 600], [10, 600]])]);
+    const t = b.trips[0];
+    const before = speedAt(b, t, 600);
+    const after = speedAfter(b, t, 600);
+    expect(Math.abs(before - after) / before).toBeLessThan(0.01);
+    expect(before).toBeGreaterThan(60);
+    expect(before).toBeLessThan(120);
   });
 
   // Review Focus 4, on the real timetable: KA 1 Anggrek runs through Tandes.
@@ -97,10 +164,30 @@ describe('easing only at stops', () => {
     const anggrek = realTrip('1');
     const tes = frameAt(anggrek, 'TES');
     expect(tes[4] & PASS).toBe(PASS);
-    const before = speedAt(REAL, anggrek, tes[0] - 60);
-    const at = speedAt(REAL, anggrek, tes[0]);
-    expect(Math.abs(before - at) / before).toBeLessThan(0.02);
+    const before = speedAt(REAL, anggrek, tes[0]);
+    const after = speedAfter(REAL, anggrek, tes[0]);
+    expect(Math.abs(before - after) / before).toBeLessThan(0.02);
+    expect(before).toBeGreaterThan(30);
     expect(trainAt(anggrek, assembleShape(REAL, anggrek), tes[0])!.dwelling).toBe(false);
+  });
+
+  it('does not step its speed at any pass on the real timetable', () => {
+    // Per-leg speeds stepped at 463 passes by over 2x: KA 113 at Lempuyangan
+    // went from 103 to 25 km/h in an instant.
+    let worst = 1;
+    const stopped: string[] = [];
+    for (const t of REAL.trips) {
+      const m = motionOf(t);
+      t.k.forEach((frame, i) => {
+        if (!(frame[4] & PASS)) return;
+        const before = (motionDistance(m, frame[0]) - motionDistance(m, frame[0] - 1)) * 3600;
+        const after = (motionDistance(m, frame[0] + 1) - motionDistance(m, frame[0])) * 3600;
+        if (!(before > 1) || i === 0) stopped.push(`KA ${t.n} at ${frame[3]}`);
+        worst = Math.max(worst, before / after, after / before);
+      });
+    }
+    expect(stopped).toEqual([]);
+    expect(worst).toBeLessThan(1.1);
   });
 
   it('still brakes into a stop', () => {
