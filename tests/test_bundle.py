@@ -7,6 +7,7 @@ library it was built from.
 import csv
 import gzip
 import json
+import math
 import pathlib
 from collections import defaultdict
 
@@ -15,10 +16,13 @@ import pytest
 from conftest import committed
 from scripts.build_gtfs import row_km, run_from_record
 from scripts.gapeka.timetables import Row, Run
-from scripts.make_bundle import (ESTIMATED, FREIGHT_COLOR, PASS, TARGET_GZ, build_bundle,
-                                 doubling_back, drop_untimed_passes, encode, keyframes,
-                                 load_inputs, oklch_hex, published_lines, route_colors,
-                                 trip_record)
+from scripts.make_bundle import (CATEGORY_ARC, CATEGORY_HUE, ESTIMATED, FREIGHT,
+                                 FREIGHT_COLOR, INK, LAND, MIN_CONTRAST, PASS,
+                                 PUBLISHED_APART, ROUTES_APART, TARGET_GZ, build_bundle,
+                                 category_colors, contrast, delta_e, doubling_back,
+                                 drop_untimed_passes, encode, keyframes, load_inputs,
+                                 oklab, oklch_hex, published_lines, route_colors,
+                                 track_neighbours, trip_record)
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 BUNDLE_PATH = ROOT / 'data' / 'bundle.json'
@@ -106,18 +110,98 @@ ROWS = {
 }
 
 
-def test_services_in_a_category_share_a_hue_at_different_lightness():
+def test_contrast_is_wcag_s_ratio_of_relative_luminances():
+    assert contrast('#ffffff', '#000000') == pytest.approx(21.0)
+    assert contrast('#777777', '#ffffff') == pytest.approx(4.48, abs=0.01)
+    assert contrast('#E9A13B', LAND) == pytest.approx(1.80, abs=0.01)   # Jenggala
+
+
+def test_oklab_distance_is_zero_for_one_colour_and_one_from_black_to_white():
+    assert delta_e('#3475c4', '#3475c4') == 0
+    assert delta_e('#000000', '#ffffff') == pytest.approx(1.0, abs=1e-4)
+    assert oklab('#ffffff')[0] == pytest.approx(1.0, abs=1e-4)
+
+
+def test_the_backgrounds_are_the_map_s_land_and_the_panels_ink():
+    """LAND and INK are the colours the app draws, read from where it declares them."""
+    basemap = (ROOT / 'src' / 'map' / 'basemap.ts').read_text(encoding='utf-8')
+    assert f"land: '{LAND}'" in basemap
+    styles = (ROOT / 'src' / 'styles.css').read_text(encoding='utf-8')
+    assert '--ink: oklch(20% 0.008 50);' in styles
+    assert INK == oklch_hex(0.20, 0.008, 50)
+
+
+def test_every_generated_colour_holds_3_to_1_on_the_map_and_on_the_panels():
+    for color in route_colors(ROWS, {}).values():
+        assert contrast(color, LAND) >= MIN_CONTRAST and contrast(color, INK) >= MIN_CONTRAST
+
+
+def test_freight_is_one_neutral_grey_that_holds_3_to_1():
     colors = route_colors(ROWS, {})
-    assert colors['KA_ARGO_X'] != colors['KA_ARGO_Y']
+    assert colors['KA_BARANG_Z'] == FREIGHT_COLOR
+    _, a, b = oklab(FREIGHT_COLOR)
+    assert (a * a + b * b) ** 0.5 < 0.02
+    assert contrast(FREIGHT_COLOR, LAND) >= MIN_CONTRAST
+    assert contrast(FREIGHT_COLOR, INK) >= MIN_CONTRAST
 
 
-def test_freight_is_one_neutral_grey():
-    assert route_colors(ROWS, {})['KA_BARANG_Z'] == FREIGHT_COLOR == '#8a9099'
+def test_routes_sharing_track_are_coloured_apart():
+    rows = {f'KA_ARGO_{i}': {'category': 'Argo', 'service': str(i)} for i in range(6)}
+    together = {r: set(rows) - {r} for r in rows}
+    colors = route_colors(rows, {}, together)
+    assert len(set(colors.values())) == 6
+    assert min(delta_e(colors[a], colors[b]) for a in rows for b in rows if a < b) >= 0.08
+
+
+def test_a_route_sharing_track_with_a_published_line_keeps_well_away_from_its_colour():
+    # Garut's green against the intercity arc, which runs through green.
+    rows = {'KA_EKONOMI_LOKAL_COMMUTER_LINE_GARUT': {'category': 'Ekonomi Lokal',
+                                                    'service': 'Commuter Line Garut'},
+            'KA_EKONOMI_JARAK_JAUH_SERAYU': {'category': 'Ekonomi Jarak Jauh',
+                                             'service': 'Serayu'}}
+    garut, serayu = rows
+    colors = route_colors(rows, {garut: '#6AA84F'}, {garut: {serayu}, serayu: {garut}})
+    assert delta_e(colors[serayu], '#6AA84F') >= PUBLISHED_APART
+
+
+def test_a_route_keeps_its_category_s_hue_family():
+    colors = route_colors(ROWS, {})
+    for rid in ('KA_ARGO_X', 'KA_ARGO_Y'):
+        _, a, b = oklab(colors[rid])
+        hue = math.degrees(math.atan2(b, a)) % 360
+        lo, hi = CATEGORY_ARC['Argo']
+        assert any(lo - 3 <= h <= hi + 3 for h in (hue - 360, hue, hue + 360)), (rid, hue)
+
+
+def test_route_colours_are_the_same_whatever_order_the_build_meets_them_in():
+    rows = {f'KA_ARGO_{i}': {'category': 'Argo', 'service': str(i)} for i in range(4)}
+    shares = {r: set(rows) - {r} for r in rows}
+    assert route_colors(rows, {}, shares) == route_colors(rows, {}, shares)
 
 
 def test_a_published_line_keeps_its_colour():
     colors = route_colors(ROWS, {'KA_EKONOMI_LOKAL_COMMUTER_LINE_DHOHO': '#E4572E'})
     assert colors['KA_EKONOMI_LOKAL_COMMUTER_LINE_DHOHO'] == '#E4572E'
+
+
+def test_routes_share_track_when_their_runs_share_a_piece_of_it_either_way():
+    trips = [{'r': 'P', 'g': ['A>B', 'B>C']}, {'r': 'Q', 'g': ['C>B']},
+             {'r': 'R', 'g': ['D>E']}, {'r': 'P', 'g': ['E>F']}]
+    assert track_neighbours(trips) == {'P': {'Q'}, 'Q': {'P'}, 'R': set()}
+
+
+def test_each_category_has_one_colour_freight_its_grey_all_at_3_to_1():
+    colors = category_colors(['Argo', 'Barang', 'Eksekutif'])
+    assert list(colors) == ['Argo', 'Barang', 'Eksekutif']
+    assert colors['Barang'] == FREIGHT_COLOR
+    for color in colors.values():
+        assert contrast(color, LAND) >= MIN_CONTRAST and contrast(color, INK) >= MIN_CONTRAST
+
+
+def test_the_category_colours_are_told_apart():
+    colors = category_colors(sorted(CATEGORY_HUE) + sorted(FREIGHT))
+    names = sorted(colors)
+    assert min(delta_e(colors[a], colors[b]) for a in names for b in names if a < b) >= 0.05
 
 
 def test_a_category_with_no_colour_fails():
@@ -287,6 +371,64 @@ def test_the_published_lines_keep_their_colours(bundle):
             assert len(hits) == 1, name
             assert (hits[0]['color'], hits[0]['g']) == ('#' + color, region['id'])
     assert sum(r['g'] != '' for r in bundle['routes'].values()) == 12
+
+
+# The palette, held to the rules above over the whole island. The figures
+# before this palette: 53 generated colours and four published lines under 3:1
+# on the land, 37 under it on the panels, and 201 pairs of routes sharing track
+# within OKLab dE 0.05 (scripts in the Task 13 report).
+
+def _route_track(bundle):
+    track = defaultdict(set)
+    for t in bundle['trips']:
+        track[t['r']].update(t['g'])
+    return track
+
+
+def test_every_track_colour_holds_3_to_1_on_the_map_but_the_published_lines(bundle):
+    """The published lines keep their colours whatever their contrast; the
+    track layer draws the four that fall short over a darker casing."""
+    short = []
+    for r in bundle['routes'].values():
+        if contrast(r['color'], LAND) < MIN_CONTRAST:
+            short.append(r['name'])
+        elif not r['g']:
+            assert contrast(r['color'], INK) >= MIN_CONTRAST, r['name']
+    assert sorted(short) == ['Commuter Line Garut', 'Commuter Line Jenggala',
+                             'Commuter Line Penataran', 'Commuter Line Supas']
+    for name, color in bundle['categories'].items():
+        assert contrast(color, LAND) >= MIN_CONTRAST, name
+        assert contrast(color, INK) >= MIN_CONTRAST, name
+
+
+def test_routes_sharing_track_are_never_within_a_glance_of_each_other(bundle):
+    """ROUTES_APART is a floor, not a target: 54 intercity routes share the
+    busiest segment, inside one hue family and a lightness band that 3:1 on
+    both backgrounds narrows to about 0.1, so they cannot all sit 0.05 apart.
+    Freight is one grey by design and is left out of the count."""
+    track, routes = _route_track(bundle), bundle['routes']
+    close = []
+    for a in sorted(routes):
+        for b in sorted(routes):
+            if a < b and track[a] & track[b] and not (
+                    routes[a]['c'] in FREIGHT and routes[b]['c'] in FREIGHT):
+                d = delta_e(routes[a]['color'], routes[b]['color'])
+                if d < ROUTES_APART:
+                    close.append((a, b, round(d, 3)))
+                if routes[a]['g'] or routes[b]['g']:
+                    if routes[a]['g'] and routes[b]['g']:
+                        continue                 # both published: as data/regions.json has them
+                    # The freight grey is fixed, and no grey in the lightness band
+                    # sits 0.10 from Prameks' muted teal; it is a neutral against
+                    # a colour all the same.
+                    freight = routes[a]['c'] in FREIGHT or routes[b]['c'] in FREIGHT
+                    assert d >= (0.09 if freight else PUBLISHED_APART), (a, b, round(d, 3))
+    assert close == []
+
+
+def test_the_bundle_carries_each_category_s_colour(bundle):
+    assert set(bundle['categories']) == {r['c'] for r in bundle['routes'].values()}
+    assert bundle['categories']['Barang'] == FREIGHT_COLOR
 
 
 def test_every_trip_s_route_exists_and_every_route_has_a_trip(bundle):

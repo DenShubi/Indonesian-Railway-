@@ -22,6 +22,8 @@ The bundle, short keys because the browser downloads it:
   routes    {route id: {name, color, c, g}}: one per service within its
             category, as in the GTFS feed; c is the category, g the published
             region a line belongs to, or ""
+  categories {category: #rrggbb}: the colour the island view draws track in
+            where a category's runs are the ones that count (src/map/trackLayer.ts)
   stops     {code: {n, y, x, g}}: all 466, with e: true where build_stations.py
             could only estimate the position
   regions   [{id, name, subtitle, bbox}]: the published regions only
@@ -52,12 +54,15 @@ geometry they mark -- and the build says so.
 
 Usage:  python scripts/make_bundle.py
 """
+import functools
 import gzip
 import json
 import math
 import pathlib
 import sys
 from collections import defaultdict
+
+import numpy as np
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
@@ -81,36 +86,83 @@ PASSES = ('pass', 'untimed_pass')
 PSEUDO_REGIONS = ('java',)
 
 # ---------------------------------------------------------------------------
-# The palette, in one place. Task 13 refines it.
+# The palette, in one place.
 #
-# Each register category has a base hue and chroma in OKLCH, as the app's own
-# colours are declared (README, "Design"); its services take lightness steps
-# in register order, cycling once a category has more services than steps.
-# The steps stay between 44% and 68% so every line holds its own on the
-# flattened basemap, whose land is about 93% and whose rail is a light grey.
-# Hues group the categories into the panel's families: commuter blues,
-# airport teals, intercity warm hues, local magentas and violets.
+# Colours are declared in OKLCH, as the app's own are (README, "Design"), and
+# compared in OKLab, where distance is close to how different two colours look.
 #
-# Freight is one neutral grey, the rail grey Task 13 gives freight-only track.
-# The twelve published regional lines keep the colours data/regions.json gives
-# them, so the regional views look as they did.
+# Every colour this build makes holds 3:1 (WCAG 2.1, 1.4.11, non-text contrast)
+# against both backgrounds it is drawn on: the map's land, where it is track,
+# and the panels' ink, where it is a line's dot. The two together leave a
+# lightness band of about 0.50-0.62, so routes are told apart by hue and
+# chroma more than by lightness.
+#
+# Each register category has a base hue and chroma, and its colour, the one
+# the island view draws its track in, is that hue at lightness CATEGORY_L.
+# Its services take colours from their family's arc of hues (CATEGORY_ARC):
+# commuter blues, airport teals, intercity reds through greens, local
+# magentas and violets. A route is given the colour in its arc furthest from
+# the routes it shares track with, most-shared routes first (route_colors()).
+#
+# Freight is one neutral grey, the rail grey of freight-only track, and every
+# freight route has it. The twelve published regional lines keep the colours
+# data/regions.json gives them, so the regional views look as they did; four
+# of them fall under 3:1 on the land, and the track layer draws those over a
+# darker casing rather than change them.
 # ---------------------------------------------------------------------------
+LAND = '#e8e9eb'                # src/map/basemap.ts, GROUND.land
+MIN_CONTRAST = 3.0              # WCAG 2.1 SC 1.4.11
+
 CATEGORY_HUE = {                       # category -> (OKLCH hue, chroma)
-    'Commuter Line Daop 1 Jak': (255, 0.14),
-    'Commuter Line Bandara Soetta': (220, 0.12),
-    'Commuter Line Daop 6 YK': (275, 0.14),
-    'Bandara YIA': (190, 0.11),
-    'Bandara SMO': (170, 0.11),
+    'Commuter Line Daop 1 Jak': (250, 0.14),
+    'Commuter Line Daop 6 YK': (285, 0.14),
+    'Commuter Line Bandara Soetta': (226, 0.12),
+    'Bandara YIA': (195, 0.11),
+    'Bandara SMO': (163, 0.11),
     'Argo': (25, 0.16),
     'Eksekutif': (55, 0.15),
-    'Eksekutif Campuran': (80, 0.13),
-    'Ekonomi Jarak Jauh': (145, 0.14),
-    'Ekonomi Lokal': (335, 0.15),
-    'Ekonomi Lokal (Feeder)': (305, 0.13),
+    'Eksekutif Campuran': (85, 0.13),
+    'Ekonomi Jarak Jauh': (140, 0.14),
+    'Ekonomi Lokal': (340, 0.15),
+    'Ekonomi Lokal (Feeder)': (310, 0.13),
+}
+CATEGORY_L = 0.56
+INTERCITY_ARC = (-20, 160)
+CATEGORY_ARC = {                       # category -> hues its routes may take
+    'Commuter Line Daop 1 Jak': (230, 270),
+    'Commuter Line Daop 6 YK': (270, 300),
+    'Commuter Line Bandara Soetta': (210, 240),
+    'Bandara YIA': (180, 215),
+    'Bandara SMO': (150, 180),
+    'Argo': INTERCITY_ARC,
+    'Eksekutif': INTERCITY_ARC,
+    'Eksekutif Campuran': INTERCITY_ARC,
+    'Ekonomi Jarak Jauh': INTERCITY_ARC,
+    'Ekonomi Lokal': (295, 375),
+    'Ekonomi Lokal (Feeder)': (295, 330),
 }
 FREIGHT = {'Barang'}
-FREIGHT_COLOR = '#8a9099'
-LIGHTNESS_STEPS = (0.50, 0.62, 0.44, 0.68, 0.56)   # interleaved: neighbours differ
+FREIGHT_COLOR = '#73787f'              # OKLCH 0.57 0.012 255: 3.66:1 on the land
+
+# How far apart, in OKLab, routes sharing track are kept. A generated route
+# keeps PUBLISHED_APART from any published line on its track, so a regional
+# view's lines stay unmistakable. Between other routes ROUTES_APART is a
+# floor, nearly twice a just-noticeable difference (about 0.02 in OKLab),
+# since routes are thin lines and small trains. More cannot be had
+# everywhere: 54 intercity routes share the busiest segment, inside one hue
+# family and the lightness band above. That family's arc is wide for the
+# same reason, crimson through green: at 0-150 degrees, 175 pairs sharing
+# track came within 0.05; at -20-160, 112. SPREAD is where spreading stops paying, and the hue
+# nearest the category's own is preferred instead.
+PUBLISHED_APART = 0.10
+ROUTES_APART = 0.035
+SPREAD = 0.08
+REFINE = 2
+
+# The candidates: hues every 3 degrees, lightness every 0.01, four chromas.
+HUE_STEP = 3
+LIGHTNESSES = tuple(round(0.44 + 0.01 * i, 2) for i in range(22))
+CHROMAS = (0.20, 0.16, 0.12, 0.08)
 
 
 def oklch_hex(lightness: float, chroma: float, hue: float) -> str:
@@ -145,27 +197,163 @@ def oklch_hex(lightness: float, chroma: float, hue: float) -> str:
     return '#' + ''.join(f'{encode(v):02x}' for v in linear(hi))
 
 
-def route_colors(route_rows: dict[str, dict], published: dict[str, str]) -> dict[str, str]:
-    """Each route's colour: its published one if it is a regional line, the
-    freight grey, or its category's hue at the next lightness step.
+INK = oklch_hex(0.20, 0.008, 50)         # src/styles.css, --ink
 
-    `published` maps a route id to the #rrggbb data/regions.json gives it.
+
+def _linear(hex_: str) -> tuple[float, float, float]:
+    def one(v: int) -> float:
+        c = v / 255
+        return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+    return tuple(one(int(hex_[i:i + 2], 16)) for i in (1, 3, 5))
+
+
+def contrast(x: str, y: str) -> float:
+    """WCAG 2.1 contrast ratio between two #rrggbb colours."""
+    def luminance(hex_: str) -> float:
+        r, g, b = _linear(hex_)
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b
+    lo, hi = sorted((luminance(x), luminance(y)))
+    return (hi + 0.05) / (lo + 0.05)
+
+
+@functools.lru_cache(maxsize=None)
+def oklab(hex_: str) -> tuple[float, float, float]:
+    """(L, a, b) of a #rrggbb colour."""
+    r, g, b = _linear(hex_)
+    lms = (0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b,
+           0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b,
+           0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b)
+    l, m, s = (math.copysign(abs(v) ** (1 / 3), v) for v in lms)
+    return (0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s,
+            1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
+            0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s)
+
+
+def delta_e(x: str, y: str) -> float:
+    """OKLab distance between two #rrggbb colours."""
+    return math.dist(oklab(x), oklab(y))
+
+
+def _hue_gap(a: float, b: float) -> float:
+    d = abs(a - b) % 360
+    return min(d, 360 - d)
+
+
+_CANDIDATES: dict[tuple[int, int], list[tuple[str, int]]] = {}
+
+
+def candidates(arc: tuple[int, int]) -> list[tuple[str, int]]:
+    """(#rrggbb, hue) for every candidate colour in a hue arc that holds
+    MIN_CONTRAST on the land and on the ink, in a fixed order."""
+    if arc not in _CANDIDATES:
+        out = {}
+        for hue in range(arc[0], arc[1] + 1, HUE_STEP):
+            for lightness in LIGHTNESSES:
+                for chroma in CHROMAS:
+                    c = oklch_hex(lightness, chroma, hue % 360)
+                    if (c not in out and contrast(c, LAND) >= MIN_CONTRAST
+                            and contrast(c, INK) >= MIN_CONTRAST):
+                        out[c] = hue % 360
+        _CANDIDATES[arc] = list(out.items())
+    return _CANDIDATES[arc]
+
+
+def track_neighbours(trips: list[dict]) -> dict[str, set[str]]:
+    """route id -> the other routes whose runs share a piece of its track.
+
+    A segment and its reverse (A>B, B>A) are one piece of track: both are
+    drawn there."""
+    on = defaultdict(set)
+    for t in trips:
+        for key in t['g']:
+            a, b = key.split('>')
+            on[tuple(sorted((a, b)))].add(t['r'])
+    out = {t['r']: set() for t in trips}
+    for routes in on.values():
+        for r in routes:
+            out[r] |= routes - {r}
+    return out
+
+
+def route_colors(route_rows: dict[str, dict], published: dict[str, str],
+                 shares: dict[str, set[str]] | None = None) -> dict[str, str]:
+    """Each route's colour: its published one if it is a regional line, the
+    freight grey, or a colour from its category's arc.
+
+    `published` maps a route id to the #rrggbb data/regions.json gives it;
+    `shares` maps a route id to the routes sharing its track
+    (track_neighbours()). Routes are coloured most-shared first, then in
+    register order, each taking the candidate that is, in turn: furthest from
+    the published lines on its track, up to PUBLISHED_APART; furthest from the
+    routes on its track already coloured, up to SPREAD; nearest its category's
+    own hue; furthest from those routes outright; and first in candidates()
+    order. Then each is chosen again, in the same order, against all its
+    neighbours, REFINE times over, which lifts the ones the first pass left
+    till last. The result depends on the register alone.
+
     A category with no hue fails rather than reach the map uncoloured.
     """
-    out, step = {}, defaultdict(int)
+    shares = shares or {}
+    out: dict[str, str] = {}
     for rid, t in route_rows.items():
         cat = t['category']
         if cat in FREIGHT:
             out[rid] = FREIGHT_COLOR
-            continue
-        if cat not in CATEGORY_HUE:
+        elif cat not in CATEGORY_HUE:
             raise SystemExit(f'category {cat!r} has no colour; give it a hue in CATEGORY_HUE')
-        if rid in published:
+        elif rid in published:
             out[rid] = published[rid]
-            continue
-        hue, chroma = CATEGORY_HUE[cat]
-        out[rid] = oklch_hex(LIGHTNESS_STEPS[step[cat] % len(LIGHTNESS_STEPS)], chroma, hue)
-        step[cat] += 1
+    order = list(route_rows)
+    todo = sorted((rid for rid in order if rid not in out),
+                  key=lambda rid: (-len(shares.get(rid, ())), order.index(rid)))
+    for _ in range(1 + REFINE):
+        for rid in todo:
+            out[rid] = _furthest(rid, route_rows[rid]['category'], out, published,
+                                 sorted(shares.get(rid, ())))
+    return {rid: out[rid] for rid in order}
+
+
+def _distances(points: np.ndarray, color: str) -> np.ndarray:
+    """OKLab distance from each of `points` to `color`, written out
+    term by term so it rounds the same on every machine."""
+    l, a, b = oklab(color)
+    return np.sqrt((points[:, 0] - l) ** 2 + (points[:, 1] - a) ** 2
+                   + (points[:, 2] - b) ** 2)
+
+
+def _furthest(rid: str, cat: str, out: dict[str, str], published: dict[str, str],
+              neighbours: list[str]) -> str:
+    """route_colors()'s choice for one route, given the colours so far."""
+    pool = candidates(CATEGORY_ARC[cat])
+    points = np.array([oklab(c) for c, _ in pool])
+    base = CATEGORY_HUE[cat][0]
+    apart = np.full(len(pool), np.inf)
+    from_lines = np.full(len(pool), np.inf)
+    for other in neighbours:
+        if other in out and other != rid:
+            d = _distances(points, out[other])
+            apart = np.minimum(apart, d)
+            if other in published:
+                from_lines = np.minimum(from_lines, d)
+    gap = np.array([-_hue_gap(hue, base) for _, hue in pool])
+    first = -np.arange(len(pool))
+    best = np.lexsort((first, apart, gap, np.minimum(apart, SPREAD),
+                       np.minimum(from_lines, PUBLISHED_APART)))[-1]
+    return pool[best][0]
+
+
+def category_colors(categories) -> dict[str, str]:
+    """category -> the colour its track is drawn in on the island view: its
+    base hue at CATEGORY_L, or the freight grey. In the order given."""
+    out = {}
+    for cat in categories:
+        if cat in FREIGHT:
+            out[cat] = FREIGHT_COLOR
+        elif cat in CATEGORY_HUE:
+            hue, chroma = CATEGORY_HUE[cat]
+            out[cat] = oklch_hex(CATEGORY_L, chroma, hue)
+        else:
+            raise SystemExit(f'category {cat!r} has no colour; give it a hue in CATEGORY_HUE')
     return out
 
 
@@ -287,7 +475,8 @@ def build_bundle(records: list[dict], trains: list[dict], placed: list[dict],
     route_rows, _, _ = routes_of(trains)
     name = long_names(route_rows)
     published = published_lines(regions, route_rows)
-    color = route_colors(route_rows, {rid: c for rid, (_, c) in published.items()})
+    color = route_colors(route_rows, {rid: c for rid, (_, c) in published.items()},
+                         track_neighbours(trips))
     used = sorted({k for t in trips for k in t['g']})
     bundle = {
         'regions': [{'id': r['id'], 'name': r['name'], 'subtitle': r.get('subtitle', ''),
@@ -296,6 +485,7 @@ def build_bundle(records: list[dict], trains: list[dict], placed: list[dict],
         'routes': {rid: {'name': name[rid], 'color': color[rid], 'c': t['category'],
                          'g': published.get(rid, ('', ''))[0]}
                    for rid, t in route_rows.items()},
+        'categories': category_colors(sorted({t['category'] for t in route_rows.values()})),
         'stops': {r['code']: {'n': r['name'], 'y': round(float(r['lat']), 5),
                               'x': round(float(r['lon']), 5), 'g': r['region'],
                               **({'e': True} if r['source'] == 'estimated' else {})}
