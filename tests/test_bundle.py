@@ -19,7 +19,7 @@ from scripts.gapeka.timetables import Row, Run
 from scripts.make_bundle import (CATEGORY_ARC, CATEGORY_HUE, ESTIMATED, FREIGHT,
                                  FREIGHT_COLOR, INK, LAND, MIN_CONTRAST, PASS,
                                  PUBLISHED_APART, ROUTES_APART, TARGET_GZ, build_bundle,
-                                 category_colors, contrast, delta_e, doubling_back,
+                                 candidates, category_colors, contrast, delta_e, doubling_back,
                                  drop_untimed_passes, encode, keyframes, load_inputs,
                                  oklab, oklch_hex, published_lines, route_colors,
                                  track_neighbours, trip_record)
@@ -134,6 +134,13 @@ def test_the_backgrounds_are_the_map_s_land_and_the_panels_ink():
 def test_every_generated_colour_holds_3_to_1_on_the_map_and_on_the_panels():
     for color in route_colors(ROWS, {}).values():
         assert contrast(color, LAND) >= MIN_CONTRAST and contrast(color, INK) >= MIN_CONTRAST
+
+
+def test_every_candidate_colour_holds_3_to_1_on_the_map_and_on_the_panels():
+    for arc in set(CATEGORY_ARC.values()):
+        for color, _ in candidates(arc):
+            assert contrast(color, LAND) >= MIN_CONTRAST, (arc, color)
+            assert contrast(color, INK) >= MIN_CONTRAST, (arc, color)
 
 
 def test_freight_is_one_neutral_grey_that_holds_3_to_1():

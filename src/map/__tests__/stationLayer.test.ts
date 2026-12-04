@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { featureFilter } from '@maplibre/maplibre-gl-style-spec';
 import { buildNetwork, isStop, type Bundle } from '../../data/bundle';
-import { EXPRESS, LOCAL, REAL, STOP, bundleOf, trip } from '../../data/__tests__/fixtures';
+import { EXPRESS, LOCAL, PASS, REAL, STOP, bundleOf, trip } from '../../data/__tests__/fixtures';
 import { corridorsOf, stationFeatures, stationFilter, stationRank } from '../stationLayer';
 
 const NET = buildNetwork(REAL);
@@ -90,6 +90,15 @@ describe('station dots', () => {
     const c = stationFeatures(net, corridorsOf(b)).features.filter((f) => f.properties.code === 'C');
     expect(c.map((f) => f.geometry.coordinates)).toEqual([b.segments['C>D'].c[0], b.segments['C@east>D'].c[0]]);
     expect(c.map((f) => f.properties.label)).toEqual([true, false]);
+  });
+
+  it('draws a station only passed through as one dot, wherever its trains pass', () => {
+    const other = trip('4', ['A>B', 'B>C@east', 'C@east>D'], [
+      [0, 0, 0, 'A', STOP], [600, 600, 10, 'B', PASS], [1200, 1200, 20.5, 'C', PASS], [1800, 1800, 30, 'D', STOP],
+    ]);
+    const b = bundleOf([EXPRESS(), other]);
+    const c = stationFeatures(buildNetwork(b), corridorsOf(b)).features.filter((f) => f.properties.code === 'C');
+    expect(c).toHaveLength(1);
   });
 });
 

@@ -148,14 +148,15 @@ FREIGHT_COLOR = '#73787f'              # OKLCH 0.57 0.012 255: 3.66:1 on the lan
 # keeps PUBLISHED_APART from any published line on its track, so a regional
 # view's lines stay unmistakable. Between other routes ROUTES_APART is a
 # floor, nearly twice a just-noticeable difference (about 0.02 in OKLab),
-# since routes are thin lines and small trains. More cannot be had
+# since routes are thin lines and small trains: the closest pair the refined
+# assignment leaves is 0.040, and without refining 0.036. More cannot be had
 # everywhere: 54 intercity routes share the busiest segment, inside one hue
 # family and the lightness band above. That family's arc is wide for the
 # same reason, crimson through green: at 0-150 degrees, 175 pairs sharing
 # track came within 0.05; at -20-160, 112. SPREAD is where spreading stops paying, and the hue
 # nearest the category's own is preferred instead.
 PUBLISHED_APART = 0.10
-ROUTES_APART = 0.035
+ROUTES_APART = 0.038
 SPREAD = 0.08
 REFINE = 2
 
