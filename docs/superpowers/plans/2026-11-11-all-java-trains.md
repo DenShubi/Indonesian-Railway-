@@ -426,6 +426,10 @@ def test_the_bundle_gzips_under_the_target():
 
 Keyframe distances come from projecting each station onto its trip's assembled shape, using the existing `proj()` and its first-pass rule — the comment at `make_bundle.py` explains why that rule makes repeated visits work. **Measure the gzipped size before optimising anything.** If it is over the target, drop untimed passes first: they carry no time, and the geometry comes from the segments.
 
+**Cut the U-turns at stations a run passes through.** Task 8 found eight stations whose OSM point sits off the line a passing train takes — on terminal roads, or on the far side of a junction: `BBG` Brumbung (619 m), `SLO` Solobalapan (601 m), `SB` Surabaya Kota (561 m), `KH` Kesugihan (260 m), `GD` Gundih (226 m), `CNP` Cirebon Prujakan (187 m), `RJW` Rajawali (151 m), and the others `build_shapes.py` reports. Laying two segments end to end routes a passing train into the station and straight back out, a reversal no train makes. One key per station pair cannot hold both the terminating and the through geometry, so the fix belongs here: when assembling a run where such a station is a pass, or a stop the train does not reverse at, cut the overlapping out-and-back from the assembled shape. Test that a run through `SLO` does not double back, and that a run terminating at `SB` still reaches its buffer stops.
+
+**Two segments are knowingly short, and stay reported.** Sidotopo–Benteng routes 2.37 km against the table's 5.74, and Gumilir–Karangtalun 1.47 km against 3.41. Both stations' OSM points are sound, and Benteng's running times fit the table's distance. So the likelier cause is missing track: `fetch_osm.py`'s rail query excludes `service=yard|siding|spur`, and both look like port or industrial branches. Settling them needs one small fetch of those service tags around Surabaya and Cilacap, which is left for the user to decide. Until then, the trains on these two segments run along the shorter OSM track — Karangtalun's trains stop 1.36 km short of its marker — and every build reports both.
+
 - [ ] **Step 4: Run the tests, then the build**
 
 Run: `python -m pytest -q && python scripts/make_bundle.py`
