@@ -10,7 +10,8 @@
  *   - a trip naming a route, stop or segment the bundle does not hold, or a
  *     segment no trip uses
  *   - a trip whose segments do not meet end to end, or that has not one
- *     segment between each two keyframes
+ *     segment between each two keyframes, or whose segment between two
+ *     keyframes does not run from the first's station to the second's
  *   - keyframe km going backwards, or outside the trip's assembled length, or
  *     not where its segments join
  *   - times going backwards, or a departure before its arrival
@@ -153,6 +154,16 @@ for (const trip of bundle.trips) {
   trip.g.forEach((key) => used.add(key));
   if (trip.g.length !== trip.k.length - 1) {
     errors.push(`${id}: ${trip.g.length} segments between ${trip.k.length} keyframes`);
+    continue;
+  }
+  // As src/data/bundle.ts's validate() holds it: segment i joins keyframe i to i + 1.
+  const joined = trip.g.findIndex((key, i) => {
+    const [from, to] = key.split('>');
+    return station(from) !== trip.k[i][3] || station(to ?? '') !== trip.k[i + 1][3];
+  });
+  if (joined >= 0) {
+    errors.push(`${id}: segment ${trip.g[joined]} between keyframes ` +
+      `${trip.k[joined][3]} and ${trip.k[joined + 1][3]}`);
     continue;
   }
 

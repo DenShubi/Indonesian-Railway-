@@ -11,7 +11,10 @@ the tables. Everything below fails the build when it fails:
   * every register row with a timetable within GATE (10%) of its own km, with
     every row over REPORT (3%) reported. There is no exceptions list: a row out
     by more is a finding to look into, not to wave through.
-  * every printed time in data/bundle.json equal to timetables.json's.
+  * every printed time in data/bundle.json equal to timetables.json's, and
+    every row's pass and estimated flags those its kind implies.
+  * no run printing a station twice. None in 2026 does, and measuring a run,
+    like the bundle's keyframe km, finds a station by its code.
   * every segment's routed length agreeing with the tables' km between its
     ends, where the tables print one, by build_shapes.py's own guards: the
     detour bound above, the short bound below, and the km each allowed-short
@@ -96,8 +99,12 @@ EXACT = 0.0005
 ROUNDING_KM = 0.002
 # The rows with printed times; the others' times are estimated.
 PRINTED = ('origin', 'destination', 'stop', 'pass')
-# The bundle's keyframe flag for an estimated time (make_bundle.ESTIMATED).
+# The bundle's keyframe flags (make_bundle.PASS, make_bundle.ESTIMATED): the
+# train runs through, and the time is not printed.
+PASS = 1
 ESTIMATED = 2
+PASSES = ('pass', 'untimed_pass')
+UNTIMED = ('untimed_pass', 'untimed_stop')
 # A run's routed km over a hole in the tables may be this far, as a fraction,
 # from the km its HOLES entry pins.
 HOLE_SLACK = 0.05
@@ -401,9 +408,14 @@ def band(off: float, km: float, register: float) -> str:
 
 
 def printed_time_problems(runs: list[Run], trips: dict) -> list[str]:
-    """Every printed time the bundle does not carry exactly, and every run or
-    row it does not carry at all. An origin arrives as it departs and a
-    destination departs as it arrives, so a missing time is the other one."""
+    """Every printed time the bundle does not carry exactly, every row whose
+    flags are not its kind's, and every run or row it does not carry at all.
+    An origin arrives as it departs and a destination departs as it arrives,
+    so a missing time is the other one.
+
+    A row's flags are checked on every row, printed or not: a pass flagged a
+    stop would brake the train there and put it on the departures board, and
+    an untimed row not flagged estimated would show its time as printed."""
     problems = []
     for run in runs:
         trip = trips.get(run.no)
@@ -420,6 +432,10 @@ def printed_time_problems(runs: list[Run], trips: dict) -> list[str]:
                 problems.append(f'KA {run.no}: keyframe {frame[3]} where the '
                                 f'timetable prints {row.code}')
                 break
+            flags = (PASS if row.kind in PASSES else 0) | (ESTIMATED if row.kind in UNTIMED else 0)
+            if frame[4] != flags:
+                problems.append(f'KA {run.no} at {row.code}: flags {frame[4]}, but a '
+                                f'{row.kind} row is flagged {flags}')
             if row.kind not in PRINTED:
                 continue
             arr = row.arr if row.arr is not None else row.dep
@@ -429,6 +445,19 @@ def printed_time_problems(runs: list[Run], trips: dict) -> list[str]:
                                 f'{frame[0]}-{frame[1]}, printed {arr}-{dep}')
     extra = set(trips) - {run.no for run in runs}
     problems += [f'KA {no}: in the bundle, not in the timetables' for no in sorted(extra)]
+    return problems
+
+
+def repeated_stations(runs: list[Run]) -> list[str]:
+    """Every run that prints a station more than once. Review Focus 3: no 2026
+    run does, and a run is measured, and its unmeasured stretches found in the
+    bundle, by station code, which a repeat would make ambiguous."""
+    problems = []
+    for run in runs:
+        twice = sorted(code for code, n in Counter(row.code for row in run.rows).items()
+                       if n > 1)
+        if twice:
+            problems.append(f'KA {run.no} prints {", ".join(twice)} more than once')
     return problems
 
 
@@ -499,9 +528,14 @@ def main() -> None:
     for p in problems[:30]:
         print(f'  !! {p}')
     if problems:
-        failed.append(f'{len(problems)} printed times differ from the bundle')
+        failed.append(f'{len(problems)} printed times or flags differ from the bundle')
     else:
-        print('  every printed time is in the bundle unchanged')
+        print('  every printed time is in the bundle unchanged, every row flagged as its kind')
+    repeats = repeated_stations(runs)
+    for p in repeats[:30]:
+        print(f'  !! {p}')
+    if repeats:
+        failed.append(f'{len(repeats)} runs print a station twice')
 
     # --- the register against the tables ---
     measured = [t for t in trains if t['runs']]

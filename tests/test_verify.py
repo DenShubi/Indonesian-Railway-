@@ -22,7 +22,7 @@ from scripts.gapeka.topology import build_topology
 from scripts.verify_distances import (CHORDS, GATE, HOLE_SLACK, HOLES, REPORT, Chord, Hole,
                                       Stretch, band, check_row, gate, graph_from,
                                       hole_problems, measure_run, printed_time_problems,
-                                      run_distance, segment_problems)
+                                      repeated_stations, run_distance, segment_problems)
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
@@ -242,6 +242,49 @@ def test_a_printed_time_flagged_estimated_fails():
     frames = [list(k) for k in FRAMES]
     frames[0][4] = 2
     assert printed_time_problems([RUN], {'9': {'k': frames}})
+
+
+# Every kind of row, with the flags make_bundle.py gives it: 1 pass, 2 estimated.
+KINDS = Run('8', 'Test', 'A', 'E', (
+    Row('A', 'Alpha', 90, None, 28800, 'origin', ''),
+    Row('B', 'Bravo', 90, 29100, 29100, 'pass', ''),
+    Row('C', 'Charlie', 90, None, None, 'untimed_pass', ''),
+    Row('D', 'Delta', 90, 29700, 29760, 'stop', ''),
+    Row('X', 'X-ray', 90, None, None, 'untimed_stop', ''),
+    Row('E', 'Echo', 90, 30300, None, 'destination', ''),
+))
+KIND_FRAMES = [[28800, 28800, 0.0, 'A', 0], [29100, 29100, 5.0, 'B', 1],
+               [29400, 29400, 10.0, 'C', 3], [29700, 29760, 15.0, 'D', 0],
+               [30000, 30030, 20.0, 'X', 2], [30300, 30300, 25.0, 'E', 0]]
+
+
+def test_every_kind_of_row_with_its_own_flags_passes():
+    assert printed_time_problems([KINDS], {'8': {'k': KIND_FRAMES}}) == []
+
+
+@pytest.mark.parametrize('row, flags', [
+    (1, 0),     # a pass flagged a stop: braked at, and on the departures board
+    (3, 1),     # a stop flagged a pass
+    (2, 1),     # an untimed pass whose estimated time would show as printed
+    (4, 0),     # an untimed stop likewise
+    (4, 3),     # an untimed stop flagged a pass
+    (0, 2),     # a printed origin flagged estimated
+])
+def test_a_row_flagged_other_than_its_kind_fails(row, flags):
+    frames = [list(k) for k in KIND_FRAMES]
+    frames[row][4] = flags
+    problems = printed_time_problems([KINDS], {'8': {'k': frames}})
+    assert f'KA 8 at {KINDS.rows[row].code}: flags {flags}' in problems[0]
+
+
+def test_a_run_printing_a_station_twice_fails():
+    assert repeated_stations([KINDS, RUN]) == []
+    twice = Run('7', 'Test', 'A', 'A', RUN.rows + (RUN.rows[0],))
+    assert repeated_stations([KINDS, twice]) == ['KA 7 prints A more than once']
+
+
+def test_no_committed_run_prints_a_station_twice(runs):
+    assert repeated_stations(list(runs.values())) == []
 
 
 def test_a_run_missing_from_the_bundle_or_a_row_from_its_trip_fails():
@@ -491,6 +534,22 @@ def test_verify_geometry_fails_a_run_that_turns_back_where_its_segments_meet(tmp
     trip = _trip('1', ['SGU>SDT', 'SDT>SGU'], ['SGU', 'SDT', 'SGU'], (600, 4200, 0))
     p = _geometry(_tiny_bundle([trip]), tmp_path)
     assert p.returncode == 1 and 'KA 1 @ SDT: turns 180 degrees' in p.stderr
+
+
+def test_verify_geometry_fails_a_segment_that_does_not_join_its_keyframes(tmp_path):
+    # A station renamed in the keyframes and not the segments: the trip's line
+    # no longer runs through the stations it says it does.
+    trip = _trip('1', ['SGU>SDT', 'SDT>SB'], ['SGU', 'SB', 'SB'], (600, 600, 1))
+    p = _geometry(_tiny_bundle([trip]), tmp_path)
+    assert p.returncode == 1 and 'KA 1: segment SGU>SDT between keyframes SGU and SB' in p.stderr
+    # A routing point names its station before the @.
+    trip = _trip('1', ['SGU>SDT', 'SDT>SB'], ['SGU', 'SDT', 'SB'], (600, 600, 1))
+    bundle = _tiny_bundle([trip])
+    bundle['segments']['SGU>SDT@east'] = bundle['segments'].pop('SGU>SDT')
+    bundle['segments']['SDT@east>SB'] = bundle['segments'].pop('SDT>SB')
+    trip['g'] = ['SGU>SDT@east', 'SDT@east>SB']
+    p = _geometry(bundle, tmp_path)
+    assert p.returncode == 0, p.stderr
 
 
 def test_verify_geometry_keeps_a_named_reversal_only_at_a_long_enough_timed_stop(tmp_path):
