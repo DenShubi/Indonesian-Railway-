@@ -497,6 +497,15 @@ Expected: both pass; the national report printed.
   - `assembleShape(bundle, trip) -> BundleShape`, sharing segment arrays by reference.
   - `EASE_KM = 2` in `trains.ts`, applied only where a leg starts or ends at a stop.
 
+> **The bundle Task 10 actually wrote** (`6911443`), which this task must read:
+> - A trip is `{n, r, h, c, o, f, g, k}`, and **trips are keyed by `n`**, the run number, which is unique and is the GTFS `trip_id`. There is no `id` any more; `main.ts`, `trainLayer.ts` and the tooltip key on `trip.id` today and must move to `n`.
+> - `f` is always present; `o` is `KAI` or `KCI`.
+> - A route is `{name, color, c, g}`. `name` is the register's long name ("Commuter Line Dhoho", not revision 1's "Dhoho"). `g` is the region id for the twelve published lines and `""` otherwise. Revision 1's `rep` is gone, since there are no shapes.
+> - A stop gains `e: true` where its position is estimated (11 stops).
+> - A region is `{id, name, subtitle, bbox}`; revision 1's `note` is gone.
+> - Segment keys may name a routing point (`KDO>SLO@platforms`); strip it to get the station code.
+> - 0.548 MB gzipped, with every row kept.
+
 - [ ] **Step 1: Write the failing tests**
 
 ```ts
