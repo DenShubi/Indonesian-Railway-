@@ -179,6 +179,61 @@ def assemble_shape(keys: list[str], lines: dict[str, list[tuple[float, float, fl
     return out
 
 
+def input_problems(runs: list[Run], keys: dict, lines: dict, train_of: dict,
+                   placed: dict) -> list[str]:
+    """Every way the inputs disagree: a run in no register row, keys that do not
+    give back its printed stations or name a segment segments.txt lacks, or a
+    station with no coordinate."""
+    problems = []
+    for run in runs:
+        codes = [r.code for r in run.rows]
+        ks = keys.get(run.no)
+        if run.no not in train_of:
+            problems.append(f'run {run.no} is in no register row')
+        if not ks or key_stations(ks) != codes:
+            problems.append(f'run {run.no}: its segment keys do not give back its stations')
+        elif any(k not in lines for k in ks):
+            problems.append(f'run {run.no}: a segment key is not in gtfs/segments.txt')
+        problems += [f'run {run.no}: {c} has no coordinate' for c in codes if c not in placed]
+    return problems
+
+
+def routes_of(trains: list[dict]) -> tuple[dict[str, dict], dict[str, str], dict[str, Counter]]:
+    """The routes, in register order: (route id -> its first register row,
+    route id -> its agency's operator, route id -> runs per operator).
+
+    A service's agency is its rows' operator. The one service printed under
+    two, Commuter Line Jenggala (twelve rows PT. KCI, KA 506 PT. KAI), takes
+    the one most of its runs print. Rows with no runs (R951-R954, empty-stock
+    moves with no timetable) make no route.
+    """
+    operators: dict[str, Counter] = defaultdict(Counter)
+    route_rows: dict[str, dict] = {}
+    for t in trains:
+        if not t['runs']:
+            continue
+        if t['operator'] not in AGENCIES:
+            raise SystemExit(f"register row {t['no']}: operator {t['operator']!r} is not in "
+                             f'AGENCIES; give it a name and URL first')
+        rid = route_id(t['category'], t['service'])
+        seen = route_rows.setdefault(rid, t)
+        if (seen['category'], seen['service']) != (t['category'], t['service']):
+            raise SystemExit(f"route id {rid} is both {seen['category']}/{seen['service']} "
+                             f"and {t['category']}/{t['service']}")
+        operators[rid][t['operator']] += len(t['runs'])
+    agency_of = {rid: c.most_common(1)[0][0] for rid, c in operators.items()}
+    return route_rows, agency_of, dict(operators)
+
+
+def trip_for(run: Run, train: dict, shape_id: str) -> dict[str, str]:
+    """The run's trip: its route and calendar from its register row, and the
+    name of the station it ends at as its headsign."""
+    return {'route_id': route_id(train['category'], train['service']),
+            'service_id': service_id(train), 'trip_id': run.no,
+            'trip_short_name': run.no, 'trip_headsign': run.rows[-1].name,
+            'shape_id': shape_id}
+
+
 def _load(path: pathlib.Path, rebuild: str):
     if not path.exists():
         raise SystemExit(f'{path} is missing; it is committed - rebuild it with {rebuild}')
@@ -218,54 +273,23 @@ def main() -> None:
                                  f"and {t['no']}")
             train_of[no] = t
     runs = [run_from_record(rec) for rec in records]
-    problems = []
-    for run in runs:
-        codes = [r.code for r in run.rows]
-        ks = keys.get(run.no)
-        if run.no not in train_of:
-            problems.append(f'run {run.no} is in no register row')
-        if not ks or key_stations(ks) != codes:
-            problems.append(f'run {run.no}: its segment keys do not give back its stations')
-        elif any(k not in lines for k in ks):
-            problems.append(f'run {run.no}: a segment key is not in gtfs/segments.txt')
-        problems += [f'run {run.no}: {c} has no coordinate' for c in codes if c not in placed]
+    problems = input_problems(runs, keys, lines, train_of, placed)
     if problems:
         raise SystemExit('the inputs disagree, and nothing was written:\n'
                          + '\n'.join(f'  {p}' for p in problems))
 
-    # Routes, in register order. A service's agency is its rows' operator; the
-    # one service printed under two, Commuter Line Jenggala (twelve rows
-    # PT. KCI, KA 506 PT. KAI), takes the one most of its rows print.
-    operators: dict[str, Counter] = defaultdict(Counter)
-    route_rows: dict[str, dict] = {}
-    for t in trains:
-        if not t['runs']:
-            continue                 # R951-R954: empty-stock moves, no timetable
-        if t['operator'] not in AGENCIES:
-            raise SystemExit(f"register row {t['no']}: operator {t['operator']!r} is not in "
-                             f'AGENCIES; give it a name and URL first')
-        rid = route_id(t['category'], t['service'])
-        seen = route_rows.setdefault(rid, t)
-        if (seen['category'], seen['service']) != (t['category'], t['service']):
-            raise SystemExit(f"route id {rid} is both {seen['category']}/{seen['service']} "
-                             f"and {t['category']}/{t['service']}")
-        operators[rid][t['operator']] += len(t['runs'])
-    agency_of = {rid: c.most_common(1)[0][0] for rid, c in operators.items()}
+    route_rows, agency_of, operators = routes_of(trains)
 
     shape_of: dict[tuple, str] = {}
     trips, stop_times, shapes = [], [], []
     for run in runs:
-        t = train_of[run.no]
         ks = tuple(keys[run.no])
         if ks not in shape_of:
             shape_of[ks] = sid = f'shp_{len(shape_of) + 1:04d}'
             shapes += [{'shape_id': sid, 'shape_pt_lat': f'{la:.6f}', 'shape_pt_lon': f'{lo:.6f}',
                         'shape_pt_sequence': i, 'shape_dist_traveled': f'{d:.3f}'}
                        for i, (la, lo, d) in enumerate(assemble_shape(ks, lines), 1)]
-        trips.append({'route_id': route_id(t['category'], t['service']),
-                      'service_id': service_id(t), 'trip_id': run.no,
-                      'trip_short_name': run.no, 'trip_headsign': run.rows[-1].name,
-                      'shape_id': shape_of[ks]})
+        trips.append(trip_for(run, train_of[run.no], shape_of[ks]))
         stop_times += stop_times_for(run, row_km(list(ks), lengths))
 
     G.mkdir(parents=True, exist_ok=True)

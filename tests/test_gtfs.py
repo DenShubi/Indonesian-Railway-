@@ -14,8 +14,9 @@ import pytest
 
 from conftest import committed
 from scripts.build_gtfs import (DAILY, END, FAKULTATIF, FEED, START, assemble_shape,
-                                gtfs_time, route_id, row_km, run_from_record, service_id,
-                                stop_time_for, stop_times_for)
+                                gtfs_time, input_problems, route_id, routes_of, row_km,
+                                run_from_record, service_id, stop_time_for, stop_times_for,
+                                trip_for)
 from scripts.gapeka.timetables import Row, Run
 from scripts.package import FILE_644, STAMP, UNIX, zip_feed
 from scripts.validate import check_feed, seconds, stretches, validate_coords
@@ -74,6 +75,54 @@ def test_a_row_whose_class_and_number_disagree_fails():
         service_id({'no': '75', 'jenis': 'FAKULTATIF'})
     with pytest.raises(ValueError):
         service_id({'no': '75F', 'jenis': 'REGULER'})
+
+
+def register_row(no, runs, operator='PT. KCI', service='Commuter Line Jenggala'):
+    return {'no': no, 'runs': runs, 'operator': operator, 'category': 'Ekonomi Lokal',
+            'service': service, 'jenis': 'REGULER'}
+
+
+def test_a_route_s_agency_is_the_operator_most_of_its_runs_print():
+    # Commuter Line Jenggala: twelve rows PT. KCI, KA 506 PT. KAI.
+    trains = [register_row('506', ['506'], 'PT. KAI')] + [
+        register_row(str(500 + i), [str(500 + i)]) for i in range(1, 4)]
+    rows, agency_of, operators = routes_of(trains)
+    rid = route_id('Ekonomi Lokal', 'Commuter Line Jenggala')
+    assert list(rows) == [rid] and agency_of == {rid: 'PT. KCI'}
+    assert operators[rid] == {'PT. KCI': 3, 'PT. KAI': 1}
+
+
+def test_a_register_row_with_no_runs_makes_no_route_and_an_unknown_operator_fails():
+    assert routes_of([register_row('R951', [])]) == ({}, {}, {})
+    with pytest.raises(SystemExit, match='PT. Railink'):
+        routes_of([register_row('1', ['1'], 'PT. Railink')])
+
+
+def test_a_trip_is_headed_for_the_station_it_ends_at():
+    run = Run('9', 'Test', 'A', 'C', (
+        Row('A', 'Asal', 100, None, 36000, 'origin', ''),
+        Row('C', 'Tujuan', None, 36600, None, 'destination', '')))
+    trip = trip_for(run, register_row('9', ['9']), 'shp_0001')
+    assert trip == {'route_id': route_id('Ekonomi Lokal', 'Commuter Line Jenggala'),
+                    'service_id': DAILY, 'trip_id': '9', 'trip_short_name': '9',
+                    'trip_headsign': 'Tujuan', 'shape_id': 'shp_0001'}
+
+
+def test_inputs_that_disagree_are_each_named():
+    run = Run('9', 'Test', 'A', 'C', (
+        Row('A', 'A', 100, None, 36000, 'origin', ''),
+        Row('B', 'B', 100, 36300, 36300, 'pass', ''),
+        Row('C', 'C', None, 36600, None, 'destination', '')))
+    lines = {'A>B@x': [], 'B@x>C': []}
+    placed = {'A': {}, 'B': {}, 'C': {}}
+    ok = {'9': ['A>B@x', 'B@x>C']}
+    assert input_problems([run], ok, lines, {'9': {}}, placed) == []
+    assert input_problems([run], {'9': ['A>B@x', 'B@x>D']}, lines, {'9': {}}, placed) == [
+        'run 9: its segment keys do not give back its stations']
+    assert input_problems([run], {'9': ['A>B', 'B>C']}, lines, {'9': {}}, placed) == [
+        'run 9: a segment key is not in gtfs/segments.txt']
+    assert input_problems([run], ok, lines, {}, {'A': {}, 'C': {}}) == [
+        'run 9 is in no register row', 'run 9: B has no coordinate']
 
 
 def test_each_row_sits_where_its_segment_starts():
@@ -308,6 +357,15 @@ def test_a_distance_going_backwards_fails():
     def back(feed):
         feed['stop_times.txt'][2]['shape_dist_traveled'] = '1.000'
     assert any('distance goes backwards' in e for e in broken(back))
+
+
+def test_a_stretch_s_time_runs_from_the_last_departure_not_arrival():
+    # B is a stop: in at 23:55, out at 23:58. B to C is 4 minutes, not 7.
+    st = tiny_feed()['stop_times.txt']
+    st[1]['departure_time'] = '23:58:00'
+    (_, _, _, _, _, dt_ab, _), (kmh, _, b, c, km, dt_bc, _) = stretches(st)
+    assert (dt_ab, b, c, dt_bc) == (300, 'B', 'C', 240)
+    assert kmh == pytest.approx(1.104 / 240 * 3600)
 
 
 def test_speeds_are_taken_between_printed_times_only():
