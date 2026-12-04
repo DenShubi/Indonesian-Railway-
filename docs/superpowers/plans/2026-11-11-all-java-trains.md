@@ -505,6 +505,16 @@ Expected: both pass; the national report printed.
 > - A region is `{id, name, subtitle, bbox}`; revision 1's `note` is gone.
 > - Segment keys may name a routing point (`KDO>SLO@platforms`); strip it to get the station code.
 > - 0.548 MB gzipped, with every row kept.
+> - Two fields the plan and spec named are deliberately absent: per-trip `x` (it could only ever be false, since the build fails on any straightened segment) and per-trip `class` (the register has none; REGULER/FAKULTATIF is `f`).
+>
+> **What this task must change, measured by Task 10's review** — more than the file list above names:
+> - `src/data/bundle.ts`: `Keyframe` becomes five elements, with `isPass`/`isEstimated`; `BundleTrip` drops `id` and `s` and gains `c`, `o`, `f`, `g`; `BundleRoute` drops `rep` and gains `c` (`g` may be `""` — 132 routes); `BundleRegion` drops `note`; `BundleStop` gains optional `e`; `shapes` becomes `segments`, with `assembleShape` and a per-trip shape cache. `validate()` checks `segments`, that every `trip.g` key exists, and `k.length === g.length + 1`. `buildNetwork` indexes stop kinds only into `callsByStop`, takes its bbox from segments, and gives `routeIdsByRegion` a `''` bucket.
+> - **`snapStations` must change**: it averages every keyframe's position, passes included, and across routing points that would draw Surabaya Kota about 131 m and Brumbung about 146 m off any track. Use the marker, or average only stops at one routing point.
+> - `src/sim/trains.ts`: ease only at stops; `fromStop`/`toStop` skip passes; the assembled shape; the `[firstDeparture, lastArrival]` index; and **filter FAKULTATIF by `trip.f`, not by route** — freight such as Ketandan shares routes with REGULER runs.
+> - `.id` → `.n` in `src/map/trainLayer.ts:172`, `src/main.ts:176,196,210,284,296` (and `main.ts:286` reads `bundle.shapes[trip.s]`), `src/ui/stationPanel.ts:21` and `src/ui/tooltip.ts:68`. The tooltip's previous and next stop must skip passes, and its "Commuter" badge is hard-coded, as is `trainPanel.ts`'s.
+> - **`src/map/trackLayer.ts` lines 24 and 28** read `trip.s` and `bundle.shapes`. `npm run check` cannot pass until it changes, so this task touches it, minimally, ahead of Task 13.
+> - `main.ts` opens on `regions[0]`, which shows only Surabaya's six published lines.
+> - Peak concurrency is 225 trains at 09:30, inside `trainLayer`'s `CAPACITY` of 512.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -557,6 +567,8 @@ Expected: PASS, no type errors.
 
 **Interfaces:**
 - Produces: `CATEGORY_PRIORITY`, `segmentColor(categories, routes)` (freight-only segments `#8a9099`), `visibleSegments(bundle, visible)`, `stationRank(code, corridors)`.
+
+> **The palette needs work here, measured by Task 10's review** (`CATEGORY_HUE` in `scripts/make_bundle.py`). Against the map's land colour `#e8e9eb`, the lightest step (L 0.68) falls under 3:1 — `#5bae5f` 2.26, `#c28e24` 2.40, `#589aed` 2.38 — as does the published Jenggala `#E9A13B` (1.80) and the freight grey `#8a9099` (2.65). On the dark panels (`--ink`, L 20%) the darkest steps are about 2:1. Only five lightness steps cycle, so the 50 Eksekutif Campuran routes share five colours and 201 pairs of routes sharing track are within OKLab ΔE 0.05. Four near-collide with published lines in their own regional view: Garut vs `#5bae5f`, Supas vs `#479c4d`, Walahar vs Manahan, Commuter Line Yogyakarta vs `#d55753`. The bundle also carries no per-category colour, which `segmentColor` needs. Do not change the twelve published lines' colours.
 
 - [ ] **Step 1: Write the failing tests**
 
