@@ -23,15 +23,24 @@ which a general validator would let through, so this one fails on it. Run a
 general validator (MobilityData's, say) for what GTFS itself requires.
 
 Reports, without failing, how fast the trains have to go. Between each two
-consecutive rows with printed times (timepoint 1), the speed is the km along
-the track between them, shape_dist_traveled, over the minutes the timetable
-gives. Estimated times are left out: they are interpolated by that same km,
-so they could only repeat their neighbours' speed. The fastest stretches are
-printed with the highest limit the timetable prints over them (max_kmh in
-data/gapeka/timetables.json), and every stretch faster than its own printed
-limit is listed. That is not a failure: an average over a limit usually means
-the routed track is short there, or a time is printed to the minute, which a
-person has to judge.
+consecutive rows with printed times (timepoint 1), the speed is a distance
+over the minutes the timetable gives: the distance tables' km where they print
+one for every station pair in the stretch, the routed km along the track,
+shape_dist_traveled, where they do not. Estimated times are left out: they
+are interpolated by the routed km, so they could only repeat their
+neighbours' speed. The fastest stretches are printed with the highest limit
+the timetable prints over them (max_kmh in data/gapeka/timetables.json), and
+every stretch faster than its limit is listed, by cause:
+
+  * over the limit at the tables' own km: the timetable's minutes are too few
+    for its own distances, which is minute rounding (or a limit the train does
+    not keep), whatever track the feed draws;
+  * over the limit at the routed km, where the tables print none: the routed
+    track may be long, or the minutes rounded; a person has to judge.
+
+Stretches over their limit at the routed km but within it at the tables' are
+counted apart: the routed track runs longer than the tables there, as at a
+routing point short of its station, and the timetable is not at fault.
 
 Usage:  python scripts/validate.py
 """
@@ -43,8 +52,12 @@ import re
 import sys
 import zipfile
 from collections import defaultdict
+from typing import NamedTuple
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'scripts'))
+from build_shapes import nearest_table_km, table_kms   # noqa: E402
+
 ZIP = ROOT / 'data' / 'gtfs_java.zip'
 
 REQUIRED = {
@@ -240,29 +253,65 @@ def _check_trip(tid: str, rows: list[dict], shape: list[tuple[int, float]]) -> l
     return errors
 
 
-def stretches(stop_times: list[dict], limits: dict | None = None) -> list[tuple]:
-    """(km/h, trip, from, to, km, seconds, printed limit) for each stretch
-    between consecutive printed times, in feed order.
+class Stretch(NamedTuple):
+    """The run between two consecutive printed times of one trip."""
+    trip: str
+    a: str                      # the stop it leaves, and
+    b: str                      # the stop it reaches
+    km: float                   # routed, along the shape
+    table_km: float | None      # the tables', where they print every pair in it
+    seconds: int
+    limit: int | None           # the highest max_kmh printed on any of its rows
 
-    `limits` maps (trip, stop_sequence) to the max_kmh printed on that row;
-    a stretch's limit is the highest printed on any of its rows, or None. A
-    stretch whose two ends print the same minute has no speed: km/h is None.
+    @property
+    def kmh(self) -> float | None:
+        """By the tables' km where they give one, else the routed km; None
+        where both ends print the same minute."""
+        km = self.km if self.table_km is None else self.table_km
+        return km / self.seconds * 3600 if self.seconds > 0 else None
+
+    @property
+    def routed_kmh(self) -> float | None:
+        return self.km / self.seconds * 3600 if self.seconds > 0 else None
+
+
+def stretches(stop_times: list[dict], limits: dict | None = None,
+              tables: dict | None = None) -> list[Stretch]:
+    """Each stretch between consecutive printed times, in feed order.
+
+    `limits` maps (trip, stop_sequence) to the max_kmh printed on that row.
+    `tables` maps a station pair to the km the distance tables print for it
+    (build_shapes.table_kms()); a stretch has a table km only if every pair
+    of consecutive stops in it has one, each taken as the printed km nearest
+    the routed (Alastua - Brumbung prints 5.976 and 6.856, by line).
     """
-    limits = limits or {}
-    out, prev = [], {}
+    limits, tables = limits or {}, tables or {}
+    out, since = [], {}
     for r in stop_times:
+        tid = r['trip_id']
         if r['timepoint'] == '0':
+            if tid in since:
+                since[tid].append(r)
             continue
-        tid, p = r['trip_id'], prev.get(r['trip_id'])
-        prev[tid] = r
-        if p is None:
+        rows, since[tid] = since.get(tid), [r]
+        if rows is None:
             continue
-        dt = seconds(r['arrival_time']) - seconds(p['departure_time'])
-        km = float(r['shape_dist_traveled']) - float(p['shape_dist_traveled'])
+        rows.append(r)
+        p = rows[0]
+        dist = [float(x['shape_dist_traveled']) for x in rows]
+        table = 0.0
+        for x, y, d0, d1 in zip(rows, rows[1:], dist, dist[1:]):
+            kms = tables.get((x['stop_id'], y['stop_id']))
+            if not kms:
+                table = None
+                break
+            table += nearest_table_km(d1 - d0, kms)
         seqs = range(int(p['stop_sequence']), int(r['stop_sequence']) + 1)
         printed = [limits[(tid, s)] for s in seqs if limits.get((tid, s))]
-        out.append((km / dt * 3600 if dt > 0 else None, tid, p['stop_id'], r['stop_id'],
-                    km, dt, max(printed) if printed else None))
+        out.append(Stretch(tid, p['stop_id'], r['stop_id'], dist[-1] - dist[0],
+                           None if table is None else round(table, 3),
+                           seconds(r['arrival_time']) - seconds(p['departure_time']),
+                           max(printed) if printed else None))
     return out
 
 
@@ -308,27 +357,56 @@ def main() -> None:
                 limits[(run['no'], seq)] = row[2]
     else:
         print(f'  ({runs.relative_to(ROOT)} is missing; speeds go unchecked against limits)')
-    every = stretches(feed['stop_times.txt'], limits)
-    fast = sorted((s for s in every if s[0] is not None), key=lambda s: -s[0])
-    print(f'\n{len(every)} stretches between printed times; {len(every) - len(fast)} print '
-          f'the same minute at both ends, and have no speed')
-    # Many runs print the same stretch in the same minutes: list each once.
-    groups: dict[tuple, list[str]] = defaultdict(list)
-    for kmh, tid, a, b, km, dt, limit in fast:
-        groups[(round(kmh, 1), a, b, round(km, 3), dt, limit)].append(tid)
+    tables = {}
+    network = ROOT / 'data' / 'gapeka' / 'network.json'
+    if network.exists():
+        net = json.load(open(network, encoding='utf-8'))
+        tables = table_kms(net['corridors'], net.get('pairs', ()))
+    else:
+        print(f'  ({network.relative_to(ROOT)} is missing; speeds are by routed km only)')
+    every = stretches(feed['stop_times.txt'], limits, tables)
+    fast = sorted((s for s in every if s.kmh is not None), key=lambda s: -s.kmh)
+    tabled = sum(s.table_km is not None for s in every)
+    print(f'\n{len(every)} stretches between printed times, {tabled} with a table km for '
+          f'every pair in them; {len(every) - len(fast)} print the same minute at both '
+          f'ends, and have no speed')
+
+    def group(items, routed=False):
+        # Many runs print the same stretch in the same minutes: list each once.
+        out: dict[tuple, list[str]] = defaultdict(list)
+        for s in items:
+            tabled_ = s.table_km is not None and not routed
+            out[(round(s.kmh if tabled_ else s.routed_kmh, 1), s.a, s.b,
+                 round(s.table_km if tabled_ else s.km, 3), tabled_,
+                 s.seconds, s.limit)].append(s.trip)
+        return list(out.items())
 
     def show(items):
-        for (kmh, a, b, km, dt, limit), tids in items:
+        for (kmh, a, b, km, tabled_, dt, limit), tids in items:
             runs_ = f'KA {tids[0]}' + (f' and {len(tids) - 1} more' if len(tids) > 1 else '')
-            print(f'  {a:>4} > {b:<4} {km:7.3f} km in {dt / 60:3.0f} min = {kmh:5.1f} km/h, '
-                  f'printed limit {limit or "none"}: {runs_}')
+            print(f'  {a:>4} > {b:<4} {km:7.3f} km {"tables" if tabled_ else "routed"} in '
+                  f'{dt / 60:3.0f} min = {kmh:5.1f} km/h, printed limit {limit or "none"}: '
+                  f'{runs_}')
+
+    def report(title, items):
+        groups = group(items)
+        print(f'\n{len(items)} stretches, {len(groups)} distinct, {title}'
+              + (':' if items else ''))
+        show(groups)
 
     print('fastest:')
-    show(list(groups.items())[:12])
-    over = [(k, v) for k, v in groups.items() if k[5] and k[0] > k[5]]
-    print(f'\n{sum(len(v) for _, v in over)} stretches, {len(over)} distinct, faster than '
-          f'the highest limit printed over them' + (':' if over else ''))
-    show(over)
+    show(group(fast)[:12])
+    limited = [s for s in fast if s.limit]
+    report('over their limit at the tables\' own km: the printed minutes are too few for '
+           'the tables\' distances, minute rounding whatever the track',
+           [s for s in limited if s.table_km is not None and s.kmh > s.limit])
+    report('over their limit at the routed km, where the tables print no km: the track or '
+           'the minutes, for a person to judge',
+           [s for s in limited if s.table_km is None and s.kmh > s.limit])
+    spared = [s for s in limited if s.table_km is not None and s.kmh <= s.limit < s.routed_kmh]
+    print(f'\n({len(spared)} more are over their limit at the routed km but within it at '
+          f'the tables\': the routed track runs long there, not the timetable)')
+    show(group(spared, routed=True))
 
 
 if __name__ == '__main__':

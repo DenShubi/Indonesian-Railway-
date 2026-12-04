@@ -382,17 +382,36 @@ def test_a_stretch_s_time_runs_from_the_last_departure_not_arrival():
     # B is a stop: in at 23:55, out at 23:58. B to C is 4 minutes, not 7.
     st = tiny_feed()['stop_times.txt']
     st[1]['departure_time'] = '23:58:00'
-    (_, _, _, _, _, dt_ab, _), (kmh, _, b, c, km, dt_bc, _) = stretches(st)
-    assert (dt_ab, b, c, dt_bc) == (300, 'B', 'C', 240)
-    assert kmh == pytest.approx(1.104 / 240 * 3600)
+    ab, bc = stretches(st)
+    assert (ab.seconds, bc.a, bc.b, bc.seconds) == (300, 'B', 'C', 240)
+    assert bc.kmh == pytest.approx(1.104 / 240 * 3600)
 
 
 def test_speeds_are_taken_between_printed_times_only():
     st = tiny_feed()['stop_times.txt']
     st[1]['timepoint'] = '0'
-    [(kmh, tid, a, b, km, dt, limit)] = stretches(st, {('9', 1): 100, ('9', 2): 120})
-    assert (tid, a, b, dt, limit) == ('9', 'A', 'C', 720, 120)
-    assert kmh == pytest.approx(2.208 / 720 * 3600)
+    [s] = stretches(st, {('9', 1): 100, ('9', 2): 120})
+    assert (s.trip, s.a, s.b, s.seconds, s.limit, s.table_km) == ('9', 'A', 'C', 720, 120, None)
+    assert s.kmh == s.routed_kmh == pytest.approx(2.208 / 720 * 3600)
+
+
+def test_a_stretch_s_speed_is_by_the_tables_km_where_they_print_every_pair():
+    # KOS > KLI is over its 115 limit even at the tables' 3.910 km in 2 minutes:
+    # the minutes are rounded, whatever track the feed draws.
+    st = tiny_feed()['stop_times.txt']
+    st[1]['timepoint'] = '0'
+    tables = {('A', 'B'): [1.0], ('B', 'C'): [0.9, 1.3]}     # B - C nearest 1.104: 1.3
+    [s] = stretches(st, {}, tables)
+    assert s.table_km == pytest.approx(2.3) and s.km == pytest.approx(2.208)
+    assert s.kmh == pytest.approx(2.3 / 720 * 3600)
+    assert s.routed_kmh == pytest.approx(2.208 / 720 * 3600)
+
+
+def test_a_stretch_with_a_pair_the_tables_skip_is_timed_by_the_routed_km():
+    st = tiny_feed()['stop_times.txt']
+    st[1]['timepoint'] = '0'
+    [s] = stretches(st, {}, {('A', 'B'): [1.0]})
+    assert s.table_km is None and s.kmh == s.routed_kmh
 
 
 # The committed feed.
