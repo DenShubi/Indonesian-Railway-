@@ -5,7 +5,8 @@ Reads what the earlier steps committed, and nothing else:
   data/gapeka/timetables.json    every run, row by row (scripts/parse_gapeka.py)
   data/gapeka/trains.json        the register: class, category, service, operator
   data/stations.csv              a coordinate for every printed code (build_stations.py)
-  data/gapeka/run_segments.json  each run's segment keys, and
+  data/gapeka/run_segments.json  each run's segment keys ("KDO>SLO@platforms":
+                                 an end may name a routing point), and
   gtfs/segments.txt              the segments themselves (build_shapes.py)
 
 and writes the feed to gtfs/: agency, stops, routes, trips, stop_times,
@@ -55,6 +56,7 @@ from collections import Counter, defaultdict
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
 from gapeka.timetables import Row, Run, estimate_times   # noqa: E402
+from build_shapes import key_stations                     # noqa: E402
 
 D = ROOT / 'data'
 G = ROOT / 'gtfs'
@@ -222,7 +224,7 @@ def main() -> None:
         ks = keys.get(run.no)
         if run.no not in train_of:
             problems.append(f'run {run.no} is in no register row')
-        if not ks or [k.split('>')[0] for k in ks] + [ks[-1].split('>')[1]] != codes:
+        if not ks or key_stations(ks) != codes:
             problems.append(f'run {run.no}: its segment keys do not give back its stations')
         elif any(k not in lines for k in ks):
             problems.append(f'run {run.no}: a segment key is not in gtfs/segments.txt')

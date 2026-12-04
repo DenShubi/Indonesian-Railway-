@@ -15,10 +15,11 @@ import pytest
 
 from conftest import committed
 from scripts.build_shapes import (MAXJUMP, build_graph, build_segments, check_keys, hav,
-                                  length_m, rdp, route_library,
+                                  key_stations, length_m, point_coords, rdp, route_library,
                                   rdp_tolerance, route_between, route_segment_reporting,
-                                  run_segments, segment_key, table_kms, sharp_turns,
-                                  joint_turn, REVERSALS, SHORT, SNAP, SNAP_M)
+                                  routing_point, run_ends, run_segments, segment_key,
+                                  station, table_kms, sharp_turns, joint_turn, Point,
+                                  POINTS, REVERSALS, SHORT, SNAP_M)
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
@@ -175,14 +176,64 @@ def test_a_run_that_turns_round_where_its_segments_meet_is_caught():
     assert joint_turn(into, [into[-1], (0.0, 0.01), (0.0, 0.011)]) == pytest.approx(0, abs=1)
 
 
-def test_every_snapped_station_is_near_its_osm_point():
+def committed_where():
     path = ROOT / 'data' / 'stations.csv'
     if not path.exists():
         committed(path, 'scripts/build_stations.py')
-    where = {r['code']: (float(r['lat']), float(r['lon']))
-             for r in csv.DictReader(open(path, encoding='utf-8'))}
-    for code, p in SNAP.items():
-        assert 100 < hav(where[code], p) <= SNAP_M, code
+    return {r['code']: (float(r['lat']), float(r['lon']))
+            for r in csv.DictReader(open(path, encoding='utf-8'))}
+
+
+def test_every_routing_point_is_a_node_of_track_near_its_marker():
+    path = ROOT / 'data' / 'osm' / 'java' / 'rail.geojson'
+    if not path.exists():
+        committed(path, 'scripts/fetch_osm.py java')
+    nodes = {(round(la, 6), round(lo, 6))
+             for f in json.loads(path.read_text(encoding='utf-8'))['features']
+             for lo, la in f['geometry']['coordinates']}
+    where = committed_where()
+    for code, named in POINTS.items():
+        for name, p in named.items():
+            if p.at is not None:
+                assert p.at in nodes and hav(where[code], p.at) <= SNAP_M, (code, name)
+
+
+# Routing points: which point a call routes to.
+TOY = {'S': {'west': Point((0.0, 0.0), (('A', '*', '*'), ('*', '*', 'A')), ''),
+             'east': Point(None, (('B', 'pass', 'C'),), '')}}
+
+
+def test_a_call_routes_to_the_one_point_its_rule_names():
+    assert routing_point('S', ('A', 'stop', 'C'), TOY) == 'west'
+    assert routing_point('S', (None, 'start', 'A'), TOY) == 'west'
+    assert routing_point('S', ('B', 'pass', 'C'), TOY) == 'east'
+    assert routing_point('X', ('A', 'stop', 'C'), TOY) is None     # a station with none
+
+
+def test_a_call_no_point_takes_fails_rather_than_fall_back_to_the_marker():
+    with pytest.raises(ValueError, match='matches no routing point'):
+        routing_point('S', ('B', 'stop', 'C'), TOY)
+
+
+def test_a_call_two_points_take_fails():
+    with pytest.raises(ValueError, match='west and east'):
+        routing_point('S', ('A', 'pass', 'C'), {'S': {**TOY['S'], 'east': Point(
+            None, (('*', 'pass', '*'),), '')}})
+
+
+def test_a_run_s_ends_name_the_point_at_each_station_that_has_them():
+    rows = [['A', 'A', 100, None, 100, 'origin', ''],
+            ['S', 'S', 100, 200, 260, 'stop', ''],
+            ['C', 'C', 100, 400, None, 'destination', '']]
+    assert run_ends(rows, TOY) == ['A', 'S@west', 'C']
+    assert run_segments(run_ends(rows, TOY)) == ['A>S@west', 'S@west>C']
+    assert key_stations(['A>S@west', 'S@west>C']) == ['A', 'S', 'C']
+    assert station('S@west') == 'S' and station('A') == 'A'
+
+
+def test_a_named_point_routes_from_its_own_node_and_the_marker_from_the_station():
+    ends = point_coords({'S': (1.0, 1.0)}, TOY)
+    assert ends == {'S': (1.0, 1.0), 'S@west': (0.0, 0.0), 'S@east': (1.0, 1.0)}
 
 
 def committed_outputs():
@@ -212,17 +263,85 @@ def test_every_run_s_keys_give_back_its_printed_stations(outputs):
     runs, keys, _ = outputs
     assert len(keys) == len(runs) == 2089
     for run in runs:
-        ks = keys[run['no']]
-        codes = [k.split('>')[0] for k in ks] + [ks[-1].split('>')[1]]
-        assert codes == [row[0] for row in run['rows']], run['no']
+        assert key_stations(keys[run['no']]) == [row[0] for row in run['rows']], run['no']
+    check_keys({r['no']: [row[0] for row in r['rows']] for r in runs}, keys)
+
+
+def test_every_run_routes_each_call_to_the_point_its_rule_gives(outputs):
+    # Deleting a station from POINTS, or changing a rule, fails here before
+    # any build: the committed keys name the points the rules give.
+    runs, keys, _ = outputs
+    for run in runs:
+        assert keys[run['no']] == run_segments(run_ends(run['rows'])), run['no']
 
 
 def test_every_key_a_run_uses_is_in_the_library_once(outputs):
     runs, keys, lines = outputs
     used = {k for ks in keys.values() for k in ks}
     assert used == set(lines)
-    pairs = {(row[0], nxt[0]) for run in runs for row, nxt in zip(run['rows'], run['rows'][1:])}
+    pairs = {(a, b) for run in runs for a, b in zip(run_ends(run['rows']),
+                                                     run_ends(run['rows'])[1:])}
     assert len(lines) == len(pairs)
+
+
+def calls_at(runs, keys, code):
+    """(run, before, kind, after, routing end) for every row of `code`, from the committed keys."""
+    out = []
+    for run in runs:
+        rows, ks = run['rows'], keys[run['no']]
+        ends = [k.split('>')[0] for k in ks] + [ks[-1].split('>')[1]]
+        for i, row in enumerate(rows):
+            if row[0] == code:
+                out.append((run['no'], rows[i - 1][0] if i else None, row[5],
+                            rows[i + 1][0] if i + 1 < len(rows) else None, ends[i]))
+    return out
+
+
+# What each routing station's runs should use, said again in the words of the
+# review that asked for it, so a rule in POINTS that drifts from it fails.
+def expected_point(code, before, kind, after):
+    stops = kind in ('stop', 'untimed_stop')
+    passes = kind in ('pass', 'untimed_pass')
+    side = {before, after}
+    if code == 'SLO':
+        if side == {'KDO', 'SK'} and (passes or stops):
+            return 'junction'           # the 10 that pass, and the 10 Bandara stoppers
+        if None in side:
+            return 'platforms'          # every start and end, from either side
+        if side == {'PWS', 'SK'}:
+            return 'main'               # Purwosari - Solojebres
+    if code == 'BBG':
+        return 'gundih' if 'TGG' in side else 'gambringan'
+    if code == 'KH':
+        return 'cilacap' if 'KKD' in side else 'main'
+    if code == 'SB':
+        return 'throat' if passes else 'terminus'
+    if code == 'CNP':
+        return 'semarang' if 'WDW' in side else 'kroya'
+    if code in ('GD', 'RJW'):
+        return 'main'
+    raise AssertionError(f'no expectation for {code} {before}-{kind}-{after}')
+
+
+def test_each_routing_station_s_runs_use_the_point_their_line_and_call_give(outputs):
+    runs, keys, _ = outputs
+    tally = collections.Counter()
+    for code in POINTS:
+        for no, before, kind, after, end in calls_at(runs, keys, code):
+            assert end == f'{code}@{expected_point(code, before, kind, after)}', (no, end)
+            tally[end] += 1
+    assert tally == {
+        'SLO@main': 96, 'SLO@platforms': 56, 'SLO@junction': 20,
+        'BBG@gambringan': 66, 'BBG@gundih': 28, 'KH@cilacap': 26, 'KH@main': 28,
+        'SB@terminus': 36, 'SB@throat': 29, 'CNP@kroya': 78, 'CNP@semarang': 100,
+        'GD@main': 30, 'RJW@main': 131}
+
+
+def test_a_set_going_on_through_solo_balapan_ends_and_starts_at_one_point(outputs):
+    # Pandawa 280 arrives from Kadipiro at 07:37 and leaves for Purwosari as 279
+    # at 07:45. Drawn at the junction both, it seemed to turn round there.
+    _, keys, _ = outputs
+    assert keys['280'][-1] == 'KDO>SLO@platforms' and keys['279'][0] == 'SLO@platforms>PWS'
 
 
 def test_consecutive_segments_of_a_run_meet_exactly(outputs):
@@ -272,13 +391,13 @@ def test_no_committed_segment_or_joint_turns_round_but_the_named_reversals(outpu
         assert sharp_turns(path) == [], key
     seen = set()
     for run in runs:
-        codes = [row[0] for row in run['rows']]
-        for a, s, b in zip(codes, codes[1:], codes[2:]):
-            if (a, s, b) in seen:
+        for into, out in zip(keys[run['no']], keys[run['no']][1:]):
+            if (into, out) in seen:
                 continue
-            seen.add((a, s, b))
-            turned = joint_turn(track[f'{a}>{s}'], track[f'{s}>{b}']) > 100
-            assert turned == ((a, s, b) in REVERSALS), (a, s, b)
+            seen.add((into, out))
+            turned = joint_turn(track[into], track[out]) > 100
+            codes = tuple(key_stations([into, out]))
+            assert turned == (codes in REVERSALS), (into, out)
 
 
 def test_a_route_far_shorter_than_the_tables_fails_the_guard(capsys):
@@ -408,7 +527,7 @@ def test_every_committed_segment_is_close_to_its_table_km(outputs):
     _, _, lines = outputs
     tables = table_km_of()
     for key, pts in lines.items():
-        a, b = key.split('>')
+        a, b = key_stations([key])
         kms = tables.get((a, b))
         if not kms or frozenset((a, b)) in SHORT:
             continue
