@@ -1,5 +1,5 @@
 /**
- * Indonesian Railway Visualizer - KAI Commuter Wilayah 8 (Surabaya).
+ * Indonesian Railway Visualizer - every timetabled train on Java, from GAPEKA 2026.
  *
  * Positions are derived from the published timetable, not from a live feed: no
  * public realtime source exists for this network. activeTrains() is the single
@@ -15,20 +15,12 @@ import {
   loadBundle,
   regionBounds,
   type Network,
-  type RegionId,
-  type RouteId,
   type StopCode,
 } from './data/bundle';
 import { ServiceClock } from './sim/clock';
-import {
-  activeTrains,
-  secondsToNextDeparture,
-  trainAt,
-  type TrainState,
-} from './sim/trains';
+import { activeTrains, trainAt, type TrainState } from './sim/trains';
 import { createMap, flattenBasemap, tuneBuildings } from './map/basemap';
 import { daylightTint } from './map/daylight';
-import { addTrackLayers, setVisibleRoutes } from './map/trackLayer';
 import {
   addStationLayers,
   enableStationHover,
@@ -40,8 +32,8 @@ import { initCab } from './ui/cab';
 import { initHud } from './ui/hud';
 import { initLinePanel } from './ui/linePanel';
 import { renderTrainPanel } from './ui/trainPanel';
-import { renderStationPanel } from './ui/stationPanel';
 import { initTooltip } from './ui/tooltip';
+import { View } from './ui/view';
 
 // Guard the join as well as normalising `base` in vite.config.ts: a base without
 // a trailing slash silently produces a URL one directory too high.
@@ -71,10 +63,9 @@ async function boot(): Promise<void> {
   }
 
   const clock = new ServiceClock();
-  // Start on the first region rather than the whole island: at Java-wide zoom
-  // individual trains are specks.
-  const region: { current: RegionId | null } = { current: net.regions[0]?.id ?? null };
-  const visible = new Set<RouteId>();
+  // All Java, with FAKULTATIF runs off: the island is the real view now that it
+  // has every train, and the regions are one click away in the lines panel.
+  const view = new View(net);
   const colors = Object.fromEntries(
     Object.entries(net.bundle.routes).map(([id, route]) => [id, route.color]),
   );
@@ -87,7 +78,7 @@ async function boot(): Promise<void> {
   let layersReady = false;
 
   const bounds = () => {
-    const current = net.regions.find((r) => r.id === region.current);
+    const current = net.regions.find((r) => r.id === view.region);
     return current ? regionBounds(current) : net.bbox;
   };
 
@@ -106,7 +97,7 @@ async function boot(): Promise<void> {
         ? { top: 150, bottom: 220, left: 30, right: 30 }
         : { top: 130, bottom: 50, left: 240, right: 60 },
       duration,
-      pitch: region.current ? 55 : 15,
+      pitch: view.region ? 55 : 15,
     });
   }
 
@@ -116,47 +107,44 @@ async function boot(): Promise<void> {
   const hud = initHud(clock);
   const tooltip = initTooltip(net);
 
-  function regionRoutes(): RouteId[] {
-    return region.current ? (net.routeIdsByRegion.get(region.current) ?? []) : net.routeIds;
-  }
+  const stationRegions = () => new Set(view.region ? [view.region] : []);
 
-  function applyRegion(fly: boolean): void {
-    visible.clear();
-    for (const id of regionRoutes()) visible.add(id);
-    panel.refresh();
-    if (layersReady) {
-      setVisibleRoutes(map, net.bundle, visible);
-      setVisibleStationRegions(map, new Set(region.current ? [region.current] : []));
-    }
-    clearSelection();
-    hud.setRegion(net.regions.find((r) => r.id === region.current) ?? null);
-    if (fly) fitRegion(900);
-  }
-
-  const panel = initLinePanel(
-    net,
-    visible,
-    region,
-    (id) => {
-      region.current = id;
-      applyRegion(true);
+  const panel = initLinePanel(net, view, {
+    region(id) {
+      view.setRegion(id);
+      panel.refresh();
+      if (layersReady) {
+        view.drawTrack(map);
+        setVisibleStationRegions(map, stationRegions());
+      }
+      clearSelection();
+      hud.setRegion(net.regions.find((r) => r.id === view.region) ?? null);
+      fitRegion(900);
     },
-    () => {
-      if (layersReady) setVisibleRoutes(map, net.bundle, visible);
+    lines() {
+      if (layersReady) view.drawTrack(map);
     },
-  );
-  for (const id of regionRoutes()) visible.add(id);
-  panel.refresh();
-  hud.setRegion(net.regions.find((r) => r.id === region.current) ?? null);
+    fakultatif() {
+      if (layersReady) view.drawTrack(map);
+      // A FAKULTATIF train just hidden is not "not running": let it go.
+      if (selection?.kind === 'train') {
+        const tripId = selection.tripId;
+        const trip = net.bundle.trips.find((candidate) => candidate.n === tripId);
+        if (trip && !view.shows(trip)) clearSelection();
+      }
+      renderDetail(true);
+    },
+  });
+  hud.setRegion(net.regions.find((r) => r.id === view.region) ?? null);
 
   map.on('load', () => {
     flattenBasemap(map);
     tuneBuildings(map);
-    addTrackLayers(map, net.bundle, visible);
+    view.addTrack(map);
     addStationLayers(map, net);
     map.addLayer(trainLayer);
     enableStationHover(map);
-    setVisibleStationRegions(map, new Set(region.current ? [region.current] : []));
+    setVisibleStationRegions(map, stationRegions());
     layersReady = true;
     loadingEl.remove();
     // Fit again now the container has its real size: the constructor fit can land
@@ -223,7 +211,7 @@ async function boot(): Promise<void> {
     const signature = `station:${selection.code}:${Math.floor(clock.time / 30)}`;
     if (signature === detailSignature && !force) return;
     detailEl.classList.remove('hidden');
-    detailEl.innerHTML = renderStationPanel(net, selection.code, clock.time);
+    detailEl.innerHTML = view.board(selection.code, clock.time);
     detailSignature = signature;
   }
 
@@ -350,7 +338,7 @@ async function boot(): Promise<void> {
     lastFrameTime = frameTime;
 
     clock.advance(frameTime);
-    states = activeTrains(net, clock.time, visible);
+    states = view.trains(clock.time);
 
     if (layersReady) {
       trainLayer.setTrains(states, selection?.kind === 'train' ? selection.tripId : null);
@@ -377,7 +365,7 @@ async function boot(): Promise<void> {
     }
 
     // Only worth computing when the map is empty and the viewer needs telling why.
-    const next = states.length === 0 ? secondsToNextDeparture(net, clock.time, visible) : null;
+    const next = states.length === 0 ? view.nextDeparture(clock.time) : null;
     hud.sync(states.length, next?.at ?? null);
     renderDetail();
     requestAnimationFrame(frame);
@@ -387,7 +375,7 @@ async function boot(): Promise<void> {
   let lastTint = '';
 
   requestAnimationFrame(frame);
-  exposeDebug(map, net, clock, trainLayer);
+  exposeDebug(map, net, clock, trainLayer, view);
 }
 
 /** Small handle for poking at the running app from the browser console. */
@@ -396,8 +384,9 @@ function exposeDebug(
   net: Network,
   clock: ServiceClock,
   trainLayer: TrainLayer,
+  view: View,
 ): void {
-  (window as unknown as Record<string, unknown>)['jtv'] = { map, net, clock, trainLayer, activeTrains };
+  (window as unknown as Record<string, unknown>)['jtv'] = { map, net, clock, trainLayer, view, activeTrains };
 }
 
 void boot();

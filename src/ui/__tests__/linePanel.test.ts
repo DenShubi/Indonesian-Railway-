@@ -1,0 +1,140 @@
+import { describe, expect, it } from 'vitest';
+import { buildNetwork } from '../../data/bundle';
+import { REAL } from '../../data/__tests__/fixtures';
+import { FAMILIES, familyOf, lineGroups, renderLinePanel } from '../linePanel';
+import { View } from '../view';
+
+const NET = buildNetwork(REAL);
+
+/** The group heads a panel shows, in order, each with whether it is open. */
+function heads(html: string): [string, boolean][] {
+  return [...html.matchAll(/aria-expanded="(true|false)"[^>]*data-family="([^"]*)"/g)].map((m) => [m[2], m[1] === 'true']);
+}
+
+/** The routes a panel has chips for. */
+function chips(html: string): string[] {
+  return [...html.matchAll(/data-route="([^"]*)"/g)].map((m) => m[1]);
+}
+
+describe('category families', () => {
+  it('puts every category the bundle has in one of the five families', () => {
+    for (const category of Object.keys(REAL.categories)) expect(FAMILIES).toContain(familyOf(category));
+  });
+
+  it('files each category where the palette and the track priority do', () => {
+    expect(familyOf('Commuter Line Daop 1 Jak')).toBe('Commuter');
+    expect(familyOf('Commuter Line Daop 6 YK')).toBe('Commuter');
+    for (const c of ['Argo', 'Eksekutif', 'Eksekutif Campuran', 'Ekonomi Jarak Jauh']) expect(familyOf(c)).toBe('Intercity');
+    expect(familyOf('Ekonomi Lokal')).toBe('Local');
+    expect(familyOf('Ekonomi Lokal (Feeder)')).toBe('Local');
+    for (const c of ['Commuter Line Bandara Soetta', 'Bandara YIA', 'Bandara SMO']) expect(familyOf(c)).toBe('Airport');
+    expect(familyOf('Barang')).toBe('Freight');
+  });
+
+  it('keeps a category it does not know under its own name, after the five', () => {
+    expect(familyOf('Wisata')).toBe('Wisata');
+  });
+});
+
+describe('line groups', () => {
+  it('groups the island\'s routes in family order, each route once, in bundle order', () => {
+    const groups = lineGroups(NET, NET.routeIds);
+    expect(groups.map((g) => g.family)).toEqual([...FAMILIES]);
+    expect(groups.flatMap((g) => g.routes).sort()).toEqual([...NET.routeIds].sort());
+    for (const group of groups) {
+      const order = group.routes.map((id) => NET.routeIds.indexOf(id));
+      expect(order).toEqual([...order].sort((a, b) => a - b));
+      for (const id of group.routes) expect(familyOf(REAL.routes[id].c)).toBe(group.family);
+    }
+  });
+
+  it('leaves out a family with no routes', () => {
+    const groups = lineGroups(NET, NET.routeIdsByRegion.get('surabaya')!);
+    expect(groups.map((g) => g.family)).toEqual(['Local']);
+  });
+});
+
+describe('the lines panel', () => {
+  it('opens the small groups and folds the big ones on the island', () => {
+    const html = renderLinePanel(NET, new View(NET), new Map());
+    expect(heads(html)).toEqual([
+      ['Commuter', true],
+      ['Intercity', false],
+      ['Local', false],
+      ['Airport', true],
+      ['Freight', false],
+    ]);
+    // A folded group's chips are not built at all.
+    expect(chips(html)).toContain('KA_COMMUTER_LINE_DAOP_1_JAK_COMMUTER_LINE_BOGOR');
+    expect(chips(html)).not.toContain('KA_ARGO_ANGGREK');
+  });
+
+  it('opens and folds a group as asked, whatever its size', () => {
+    const html = renderLinePanel(NET, new View(NET), new Map([['Intercity', true], ['Commuter', false]]));
+    expect(chips(html)).toContain('KA_ARGO_ANGGREK');
+    expect(chips(html)).not.toContain('KA_COMMUTER_LINE_DAOP_1_JAK_COMMUTER_LINE_BOGOR');
+  });
+
+  it('keeps the dot, name and count chip, coloured through --chip', () => {
+    const html = renderLinePanel(NET, new View(NET), new Map([['Commuter', true]]));
+    const bogor = REAL.routes['KA_COMMUTER_LINE_DAOP_1_JAK_COMMUTER_LINE_BOGOR'];
+    expect(html).toContain(
+      `class="chip is-on" style="--chip:${bogor.color}" data-action="line" ` +
+        `data-route="KA_COMMUTER_LINE_DAOP_1_JAK_COMMUTER_LINE_BOGOR">` +
+        `<span class="chip-dot"></span><span class="chip-name">Commuter Line Bogor</span>` +
+        // 386 runs, 13 of them FAKULTATIF and off.
+        `<span class="chip-count">373</span>`,
+    );
+  });
+
+  it('counts FAKULTATIF runs, and lists their routes, only when they are shown', () => {
+    const view = new View(NET);
+    const open = new Map(FAMILIES.map((f) => [f, true] as [string, boolean]));
+    expect(chips(renderLinePanel(NET, view, open))).not.toContain('KA_BARANG_KETANDAN');
+    expect(renderLinePanel(NET, view, open)).toMatch(/data-action="fakultatif" aria-pressed="false"/);
+    view.setFakultatif(true);
+    const html = renderLinePanel(NET, view, open);
+    expect(chips(html)).toContain('KA_BARANG_KETANDAN');
+    expect(chips(html)).toHaveLength(144);
+    expect(html).toContain('<span class="chip-name">Commuter Line Bogor</span><span class="chip-count">386</span>');
+    expect(html).toMatch(/data-action="fakultatif" aria-pressed="true"/);
+  });
+
+  it('keeps All Java and the three regions in the picker', () => {
+    const html = renderLinePanel(NET, new View(NET), new Map());
+    const picker = [...html.matchAll(/data-action="region" data-region="([^"]*)">([^<]*)</g)].map((m) => [m[1], m[2]]);
+    expect(picker).toEqual([
+      ['', 'All Java'],
+      ['surabaya', 'Surabaya'],
+      ['bandung', 'Bandung'],
+      ['yogyakarta', 'Yogyakarta'],
+    ]);
+    expect(html).toMatch(/class="btn btn-region is-active"[^>]*data-region=""/);
+  });
+
+  it('shows a region\'s lines open, and no toggle where it has no FAKULTATIF runs', () => {
+    const view = new View(NET);
+    view.setRegion('surabaya');
+    const html = renderLinePanel(NET, view, new Map());
+    expect(heads(html)).toEqual([['Local', true]]);
+    expect(chips(html)).toEqual(NET.routeIdsByRegion.get('surabaya'));
+    expect(html).not.toContain('data-action="fakultatif"');
+  });
+
+  it('counts the lines on in each group head', () => {
+    const view = new View(NET);
+    view.toggleRoute('KA_COMMUTER_LINE_DAOP_1_JAK_COMMUTER_LINE_BOGOR');
+    const html = renderLinePanel(NET, view, new Map());
+    const commuter = lineGroups(NET, view.routes()).find((g) => g.family === 'Commuter')!;
+    expect(html).toContain(`data-count="Commuter">${commuter.routes.length - 1}/${commuter.routes.length}<`);
+    // All on, just the number.
+    const intercity = lineGroups(NET, view.routes()).find((g) => g.family === 'Intercity')!;
+    expect(html).toContain(`data-count="Intercity">${intercity.routes.length}<`);
+  });
+
+  it('escapes a route name', () => {
+    const b = { ...REAL, routes: { ...REAL.routes, KA_ARGO_ANGGREK: { ...REAL.routes['KA_ARGO_ANGGREK'], name: 'A<b>' } } };
+    const net = buildNetwork(b);
+    expect(renderLinePanel(net, new View(net), new Map([['Intercity', true]]))).toContain('A&#60;b&#62;');
+  });
+});

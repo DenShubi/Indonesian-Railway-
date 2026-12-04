@@ -201,8 +201,13 @@ export function trackFeatures(
   };
 }
 
-export function addTrackLayers(map: MapLibreMap, bundle: Bundle, visible: Set<RouteId>): void {
-  map.addSource(TRACK_SOURCE, { type: 'geojson', data: trackFeatures(bundle, visible) });
+export function addTrackLayers(
+  map: MapLibreMap,
+  bundle: Bundle,
+  visible: Set<RouteId>,
+  options: Visibility = {},
+): void {
+  map.addSource(TRACK_SOURCE, { type: 'geojson', data: trackFeatures(bundle, visible, options) });
 
   // Beneath the building extrusions, so the city sits on top of the ground plane.
   const before = map.getLayer(BUILDING_LAYER) ? BUILDING_LAYER : undefined;
