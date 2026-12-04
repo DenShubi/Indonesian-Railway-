@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { assembleShape, buildNetwork } from '../../data/bundle';
-import { EXPRESS, LOCAL, REAL, bundleOf, trip } from '../../data/__tests__/fixtures';
+import { DAY, EXPRESS, LOCAL, REAL, STOP, bundleOf, trip } from '../../data/__tests__/fixtures';
 import { trainAt } from '../../sim/trains';
 import { renderStationPanel } from '../stationPanel';
 import { tooltipMarkup } from '../tooltip';
@@ -84,5 +84,26 @@ describe('the departures board', () => {
       }
     }
     expect(hidden).toBe(1175);
+  });
+
+  it('reads forward from now, wrapping past midnight', () => {
+    // Kalitidu's four freight calls, two of them next-day times of multi-day runs:
+    // 2530 at 15:53, 2524 at 26:48 (02:48), 2528 at 35:20 (11:20), 2526 at 38:52 (14:52).
+    const real = buildNetwork(REAL);
+    expect(board(renderStationPanel(real, 'KIT', 3 * 3600))).toEqual(['2528', '2526', '2530', '2524']);
+    expect(board(renderStationPanel(real, 'KIT', 12 * 3600))).toEqual(['2526', '2530', '2524', '2528']);
+    expect(board(renderStationPanel(real, 'KIT', 15 * 3600))).toEqual(['2530', '2524', '2528', '2526']);
+    expect(board(renderStationPanel(real, 'KIT', 15 * 3600 + 53 * 60))).toEqual(['2530', '2524', '2528', '2526']);
+    expect(board(renderStationPanel(real, 'KIT', 15 * 3600 + 54 * 60))).toEqual(['2524', '2528', '2526', '2530']);
+  });
+
+  it('lists tomorrow\'s first calls after tonight\'s last, and today\'s small hours after both', () => {
+    const at = (n: string, dep: number) =>
+      trip(n, ['A>B', 'B>C'], [[dep - 600, dep - 600, 0, 'A', STOP], [dep, dep, 10, 'B', STOP], [dep + 600, dep + 600, 20, 'C', STOP]]);
+    const net2 = buildNetwork(bundleOf([at('early', 6 * 3600), at('late', 23 * 3600 + 1800), at('overnight', DAY + 1200)]));
+    // At 23:00: 23:30 tonight, then 00:20 (yesterday's overnight run, on its second day), then 06:00.
+    expect(board(renderStationPanel(net2, 'B', 23 * 3600))).toEqual(['late', 'overnight', 'early']);
+    // At 00:10 the overnight run's call at 00:20 is next, not last.
+    expect(board(renderStationPanel(net2, 'B', 600))).toEqual(['overnight', 'early', 'late']);
   });
 });

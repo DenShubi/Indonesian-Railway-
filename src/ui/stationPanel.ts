@@ -1,22 +1,43 @@
 /**
  * Departures board for one station, read straight off the timetable.
  */
-import { stopName, type Network, type StopCode } from '../data/bundle';
+import { stopName, type Network, type StopCall, type StopCode } from '../data/bundle';
 import { formatClock } from '../sim/clock';
 import { isShown, type Visibility } from '../sim/trains';
 
 const LIMIT = 10;
+const DAY = 86400;
 
 /**
- * The board lists the runs the map shows: FAKULTATIF runs only when they are
+ * Seconds from `time` (a time of day) until the call, wrapped into one day the
+ * way secondsToNextDeparture wraps: a call's time may run past 86,400, the
+ * timetable's next-day time for a run that crossed midnight, and such a call
+ * happens every day at that time of day.
+ */
+function wait(call: StopCall, time: number): number {
+  return (((call.departure - time) % DAY) + DAY) % DAY;
+}
+
+/**
+ * The board reads forward from `time`: the calls in the order they next
+ * happen, past midnight into tomorrow's, so a station's small-hours calls of
+ * multi-day freight (Kalitidu's 02:48, timetabled as 26:48) come after this
+ * evening's rather than among them.
+ *
+ * It lists the runs the map shows: FAKULTATIF runs only when they are
  * shown (`options`, as given to activeTrains), so choosing a train on the board
  * never selects one that is not drawn.
  */
 export function renderStationPanel(net: Network, code: StopCode, time: number, options: Visibility = {}): string {
   const { bundle } = net;
   const calls = (net.callsByStop.get(code) ?? []).filter((call) => isShown(call.trip, options));
-  const upcoming = calls.filter((call) => call.departure >= time).slice(0, LIMIT);
-  const shown = upcoming.length > 0 ? upcoming : calls.slice(0, LIMIT);
+  // Sorted by departure already, and the sort is stable: calls at one time of day
+  // keep that order.
+  const shown = calls
+    .map((call) => ({ call, wait: wait(call, time) }))
+    .sort((a, b) => a.wait - b.wait)
+    .slice(0, LIMIT)
+    .map(({ call }) => call);
 
   const rows = shown
     .map((call) => {
@@ -34,15 +55,13 @@ export function renderStationPanel(net: Network, code: StopCode, time: number, o
     })
     .join('');
 
-  const header = upcoming.length > 0 ? 'Next departures' : 'No more departures today &mdash; first of the day';
-
   return `
     <div class="panel-head">
       <span>${stopName(bundle, code)} <span class="muted">${code}</span></span>
       <button class="x" type="button" data-action="close" aria-label="Close">&times;</button>
     </div>
     <div class="detail-body">
-      <p class="status">${header}</p>
+      <p class="status">Next departures</p>
       <table class="calls">
         <tbody>${rows || '<tr><td>no scheduled calls</td></tr>'}</tbody>
       </table>
