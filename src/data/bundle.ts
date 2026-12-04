@@ -158,6 +158,13 @@ export interface StationPosition {
   rawLon: number;
   rawLat: number;
   offsetM: number;
+  /**
+   * Every track point the station's trains stop at, most-used first, so the
+   * first is (lon, lat). One for most stations; one per routing point where a
+   * station's stops are split (Solo Balapan, Brumbung, Cirebon Prujakan). A
+   * station no train stops at has only its drawn point.
+   */
+  points: [number, number][];
 }
 
 /** The station code at one end of a segment key, without any routing point. */
@@ -347,7 +354,8 @@ export function buildNetwork(bundle: Bundle): Network {
  * track OpenStreetMap lacks, and Brumbung's 607 m.
  *
  * A station only passed through is drawn where most trains pass it; one no trip
- * reaches keeps its marker.
+ * reaches keeps its marker. Where a station's stops are split across routing
+ * points, `points` lists every one, so a dot can be drawn under each.
  */
 function snapStations(bundle: Bundle): Map<StopCode, StationPosition> {
   const stops = new Map<StopCode, Map<string, { at: [number, number]; n: number }>>();
@@ -372,16 +380,18 @@ function snapStations(bundle: Bundle): Map<StopCode, StationPosition> {
   const out = new Map<StopCode, StationPosition>();
   for (const [code, stop] of Object.entries(bundle.stops)) {
     const points = stops.get(code) ?? passes.get(code);
-    let best: { at: [number, number]; n: number } | null = null;
-    // Ties go to the point seen first, in bundle order, so the choice is stable.
-    for (const point of points?.values() ?? []) if (!best || point.n > best.n) best = point;
-    const [lon, lat] = best ? best.at : [stop.x, stop.y];
+    // Most-used first; ties go to the point seen first, in bundle order, so the
+    // choice is stable (the sort is).
+    const ranked = [...(points?.values() ?? [])].sort((a, b) => b.n - a.n);
+    const [lon, lat] = ranked.length ? ranked[0].at : [stop.x, stop.y];
+    const stopping = stops.has(code) ? ranked.map((point) => point.at) : [];
     out.set(code, {
       lon,
       lat,
       rawLon: stop.x,
       rawLat: stop.y,
       offsetM: haversine(stop.x, stop.y, lon, lat),
+      points: stopping.length ? stopping : [[lon, lat]],
     });
   }
   return out;

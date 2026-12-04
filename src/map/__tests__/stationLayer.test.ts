@@ -1,0 +1,125 @@
+import { describe, expect, it } from 'vitest';
+import { featureFilter } from '@maplibre/maplibre-gl-style-spec';
+import { buildNetwork, isStop, type Bundle } from '../../data/bundle';
+import { EXPRESS, LOCAL, REAL, STOP, bundleOf, trip } from '../../data/__tests__/fixtures';
+import { corridorsOf, stationFeatures, stationFilter, stationRank } from '../stationLayer';
+
+const NET = buildNetwork(REAL);
+const CORRIDORS = corridorsOf(REAL);
+
+/** The express and local on A-B-C-D, and a branch from C to Z that runs nowhere further. */
+function branched(): Bundle {
+  const b = bundleOf([EXPRESS(), LOCAL()]);
+  b.segments['C>Z'] = { c: [b.segments['C>D'].c[0], [0.18, 0.05]], d: [0, 5.6] };
+  b.segments['Z>C'] = { c: [[0.18, 0.05], b.segments['C>D'].c[0]], d: [0, 5.6] };
+  return b;
+}
+
+describe('station rank', () => {
+  it('ranks a station by how many corridors touch it', () => {
+    expect(stationRank('KYA', CORRIDORS)).toBe('junction');     // Kroya: three ways out
+    expect(stationRank('MRI', CORRIDORS)).toBe('junction');     // Manggarai: four
+    expect(stationRank('SMT', CORRIDORS)).toBe('terminus');     // Semarang Tawang: runs end there
+    expect(stationRank('KLM', CORRIDORS)).toBe('terminus');     // Kalimas: the end of the line
+    expect(stationRank('TES', CORRIDORS)).toBe('other');        // Tandes: a through station
+  });
+
+  it('counts the lines out of a station by the stations they reach, routing points aside', () => {
+    const corridors = corridorsOf(branched());
+    expect(stationRank('C', corridors)).toBe('junction');        // to B, D and Z
+    expect(stationRank('B', corridors)).toBe('other');           // B>C and B>C@east are one way
+    expect(stationRank('A', corridors)).toBe('terminus');        // runs start there
+    expect(stationRank('Z', corridors)).toBe('terminus');        // track ends there
+  });
+
+  it('keeps the island view to a hundred-odd stations', () => {
+    const major = Object.keys(REAL.stops).filter((code) => stationRank(code, CORRIDORS) !== 'other');
+    expect(major.length).toBeGreaterThan(80);
+    expect(major.length).toBeLessThan(150);
+  });
+});
+
+describe('station dots', () => {
+  const fc = stationFeatures(NET, CORRIDORS);
+  const dots = (code: string) => fc.features.filter((f) => f.properties.code === code);
+
+  it('draws a dot at each routing point a station\'s trains stop at, under one name', () => {
+    expect(dots('SLO')).toHaveLength(3);    // Solo Balapan: 80, 56 and 10 trains
+    expect(dots('BBG')).toHaveLength(2);    // Brumbung: 9 and 8
+    expect(dots('CNP')).toHaveLength(2);    // Cirebon Prujakan: 25 and 20
+    for (const code of ['SLO', 'BBG', 'CNP']) {
+      expect(new Set(dots(code).map((f) => f.properties.name)).size).toBe(1);
+      expect(dots(code).filter((f) => f.properties.label)).toHaveLength(1);
+    }
+    const split = new Set(['SLO', 'BBG', 'CNP']);
+    for (const code of Object.keys(REAL.stops)) if (!split.has(code)) expect(dots(code)).toHaveLength(1);
+  });
+
+  it('labels the dot where most of a station\'s trains stop', () => {
+    const [labelled] = dots('SLO').filter((f) => f.properties.label);
+    const at = NET.stationPositions.get('SLO')!;
+    expect(labelled.geometry.coordinates).toEqual([at.lon, at.lat]);
+  });
+
+  it('puts every dwelling train on a dot of its station', () => {
+    const at = new Map<string, Set<string>>();
+    for (const f of fc.features) {
+      const key = f.properties.code;
+      if (!at.has(key)) at.set(key, new Set());
+      at.get(key)!.add(f.geometry.coordinates.join(','));
+    }
+    let checked = 0;
+    for (const t of REAL.trips) {
+      t.k.forEach((k, i) => {
+        if (!isStop(k)) return;
+        const p = i < t.g.length ? REAL.segments[t.g[i]].c[0] : REAL.segments[t.g[i - 1]].c.at(-1)!;
+        expect(at.get(k[3])!.has(p.join(',')), `${t.n} at ${k[3]}`).toBe(true);
+        checked += 1;
+      });
+    }
+    expect(checked).toBeGreaterThan(25000);
+  });
+
+  it('draws a minority routing point as a dot of its own on a hand-built station', () => {
+    const b = bundleOf([
+      trip('4', ['B>C@east', 'C@east>D'], [[0, 0, 0, 'B', STOP], [600, 660, 10.5, 'C', STOP], [1260, 1260, 20, 'D', STOP]]),
+      LOCAL(),
+      trip('5', LOCAL().g, LOCAL().k),
+    ]);
+    const net = buildNetwork(b);
+    const c = stationFeatures(net, corridorsOf(b)).features.filter((f) => f.properties.code === 'C');
+    expect(c.map((f) => f.geometry.coordinates)).toEqual([b.segments['C>D'].c[0], b.segments['C@east>D'].c[0]]);
+    expect(c.map((f) => f.properties.label)).toEqual([true, false]);
+  });
+});
+
+describe('what shows at which zoom', () => {
+  const feature = (rank: string, region = '', label = true) => ({
+    type: 1 as const,
+    properties: { rank, region, label },
+    geometry: [],
+  });
+  const shows = (filter: unknown, zoom: number, f: ReturnType<typeof feature>) =>
+    featureFilter(filter as never, 'layers[0].filter').filter({ zoom }, f as never);
+
+  it('shows only termini and junctions on the island below zoom 9, and every station from it', () => {
+    const island = stationFilter(new Set(), false);
+    expect(shows(island, 7, feature('junction'))).toBe(true);
+    expect(shows(island, 7, feature('terminus'))).toBe(true);
+    expect(shows(island, 7, feature('other'))).toBe(false);
+    expect(shows(island, 9, feature('other'))).toBe(true);
+  });
+
+  it('keeps a region\'s stations to its own, from zoom 9, as before', () => {
+    const surabaya = stationFilter(new Set(['surabaya']), false);
+    expect(shows(surabaya, 8, feature('junction', 'surabaya'))).toBe(false);
+    expect(shows(surabaya, 9, feature('other', 'surabaya'))).toBe(true);
+    expect(shows(surabaya, 12, feature('junction', 'bandung'))).toBe(false);
+  });
+
+  it('labels one dot per station', () => {
+    const labels = stationFilter(new Set(), true);
+    expect(shows(labels, 10, feature('other', '', true))).toBe(true);
+    expect(shows(labels, 10, feature('other', '', false))).toBe(false);
+  });
+});
