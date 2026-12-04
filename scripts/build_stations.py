@@ -197,7 +197,7 @@ def table_spans(corridors, pairs=()) -> dict[str, dict[str, float]]:
     """Each code -> its consecutive distance-table neighbours -> the km between.
 
     The tables' junction pairs, (a, b, km), are neighbours too: without them the
-    airport, Tanjung Priok, Kemayoran's and Bojonggede's links have no table
+    airport, Tanjung Priok, Kemayoran's and Citayam - Nambo's links have no table
     neighbour to be held to. Where corridors print one pair differently, the
     largest is kept: the split Brumbung junction puts Alastua - Brumbung at
     6.856 km on one corridor and 5.976 on another, and both are the track's own

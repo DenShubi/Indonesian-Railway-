@@ -310,7 +310,6 @@ SHORT = {
 TABLE_SLACK = 0.25
 # Reported, not failed: a station this far from the nearest track.
 FAR_M = 300.0
-PASSES = ('pass', 'untimed_pass')
 
 # A heading change over TURN_LIMIT degrees within TURN_SPAN metres either side
 # of a point is a train turning round. No curve on a running line is that tight,
