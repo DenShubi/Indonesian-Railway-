@@ -345,9 +345,21 @@ language.
   coloured by the highest-priority category whose visible runs use it (Commuter,
   then Intercity, Local, Airport), with freight-only track in the neutral rail
   grey. When a single region or line is selected, its own colour wins on its
-  segments, which keeps today's views exactly as they are.
+  segments, which keeps today's views exactly as they are; where a region's
+  lines share track, the busier line shows. A segment and its reverse lie on
+  one track and take one colour.
+- **Contrast.** Every colour the build makes holds 3:1 (WCAG 2.1, 1.4.11)
+  against the map's land and the panels' ink, which leaves a lightness band of
+  about 0.50-0.62; routes sharing track are coloured apart within their
+  family's hue arc, at least 0.038 in OKLab, and 0.10 from a published line.
+  Four published lines (Jenggala, Garut, Penataran, Supas) fall under 3:1 on
+  the land and keep their colours over a casing in a darker shade of
+  themselves, at 3.5:1.
 - **Stations in the All Java view** show only termini and junctions until the
-  camera is close enough for the rest to be legible.
+  camera is close enough for the rest to be legible: a junction where three or
+  more lines leave a station, a terminus where runs begin or end or the track
+  does. A station whose trains stop at more than one routing point (Brumbung,
+  Solo Balapan, Cirebon Prujakan) has a dot at each, under one name.
 
 ## What is left to the builder
 
