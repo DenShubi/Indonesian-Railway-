@@ -568,6 +568,8 @@ Expected: PASS, no type errors.
 **Interfaces:**
 - Produces: `CATEGORY_PRIORITY`, `segmentColor(categories, routes)` (freight-only segments `#8a9099`), `visibleSegments(bundle, visible)`, `stationRank(code, corridors)`.
 
+> **One station dot per routing point, measured by Task 12.** `snapStations` draws each station at the track joint where most of its trains stop. At the three stations whose stops are split across routing points, the minority's trains stand off the dot: Brumbung (split 9/8, 618 m), Solo Balapan (50 m and 686 m), Cirebon Prujakan (67 m). Draw a dot at each routing point a station's trains stop at, under the one name, so every dwelling train sits on a dot.
+
 > **The palette needs work here, measured by Task 10's review** (`CATEGORY_HUE` in `scripts/make_bundle.py`). Against the map's land colour `#e8e9eb`, the lightest step (L 0.68) falls under 3:1 — `#5bae5f` 2.26, `#c28e24` 2.40, `#589aed` 2.38 — as does the published Jenggala `#E9A13B` (1.80) and the freight grey `#8a9099` (2.65). On the dark panels (`--ink`, L 20%) the darkest steps are about 2:1. Only five lightness steps cycle, so the 50 Eksekutif Campuran routes share five colours and 201 pairs of routes sharing track are within OKLab ΔE 0.05. Four near-collide with published lines in their own regional view: Garut vs `#5bae5f`, Supas vs `#479c4d`, Walahar vs Manahan, Commuter Line Yogyakarta vs `#d55753`. The bundle also carries no per-category colour, which `segmentColor` needs. Do not change the twelve published lines' colours.
 
 - [ ] **Step 1: Write the failing tests**
@@ -605,6 +607,8 @@ Run: `npx vitest run && npm run check`
 
 **Files:**
 - Modify: `src/ui/linePanel.ts`, `src/ui/trainPanel.ts`, `src/main.ts`, `src/styles.css`
+
+> **Fix the departures board's order past midnight, found by Task 12.** The board sorts calls by raw seconds, and times past 86,400 are next-day arrivals of multi-day freight runs, so Kalitidu lists 15:53, 02:48, 11:20, 14:52. Order by time of day from the moment shown, the way `secondsToNextDeparture` wraps, so a board reads forward from now. The bug predates this work, but freight now makes it visible.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -655,7 +659,7 @@ Run: `python -m pytest -q && npx vitest run && npm run check && npm run verify:g
 
 Start the `jtv-dev` preview and screenshot: the All Java view with trains across the island; an Argo selected, showing only its stops and running straight through the stations it passes; a Commuter Line train with an estimated time marked `≈`; the freight toggle; a regional view unchanged from today. Check the console and the bundle's transfer size.
 
-- [ ] **Step 4: Rewrite the README**
+- [ ] **Step 4: Rewrite the README** Record also, as a known limit of the motion model, that a train runs each leg between printed times at that leg's own speed: it never brakes at a pass, but its speed can step there (72 to 60 km/h in one hand-built case). Smoothing it would mean spreading speed changes across the passes of each stop-to-stop stretch.
 
 The opening claim and region table become every train on Java from GAPEKA 2026, valid from 1 December 2026. The data-source table names the 2026 PDF, where it came from, and the committed text cache. Record as known gaps: the inferred readings of `Ls` and `Berh Sb`; estimated times and how they are marked; the four empty-stock moves not drawn; the Wates/Kedundang erratum, with its evidence. Remove the three regional PDFs and the 2025 register from the data-source table, saying they were superseded.
 
