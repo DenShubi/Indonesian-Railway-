@@ -169,7 +169,7 @@ export class TrainLayer implements CustomLayerInterface {
       const merc = MercatorCoordinate.fromLngLat([state.lon, state.lat], 0);
       const metre = merc.meterInMercatorCoordinateUnits();
       const mpp = metresPerPixel(zoom, state.lat) * pixelFloorScale(zoom);
-      const selected = state.trip.id === this.selectedId;
+      const selected = state.trip.n === this.selectedId;
       const bump = selected ? 1.35 : 1;
       const lengthM = Math.max(TRAIN_LENGTH, MIN_PIXEL_LENGTH * mpp) * bump;
       const widthM = Math.max(TRAIN_WIDTH, MIN_PIXEL_WIDTH * mpp) * bump;

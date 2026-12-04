@@ -1,7 +1,13 @@
 /**
- * Track geometry: every trip shape in the bundle, drawn once per route colour.
- * The shapes come from scripts/build_shapes.py, which routes each trip over the
- * real OpenStreetMap rail network, so these are actual alignments, not straight hops.
+ * Track geometry: the bundle's segment library, drawn once per route that runs
+ * over each segment, in that route's colour. The segments come from
+ * scripts/build_shapes.py, which routes each pair of consecutive timetable
+ * stations over the real OpenStreetMap rail network, so these are actual
+ * alignments, not straight hops.
+ *
+ * A stopgap until the track layer is rebuilt around categories: a segment shared
+ * by several routes is drawn once for each, so hiding a route hides only its own
+ * copy, as when each trip had its own shape.
  */
 import type { Map as MapLibreMap } from 'maplibre-gl';
 import type { FeatureCollection, LineString } from 'geojson';
@@ -13,31 +19,40 @@ export const TRACK_CASING_LAYER = 'jtv-track-casing';
 export const TRACK_LINE_LAYER = 'jtv-track-line';
 
 interface TrackProps {
-  shape: string;
+  segment: string;
   route: RouteId;
   color: string;
 }
 
 function toGeoJSON(bundle: Bundle): FeatureCollection<LineString, TrackProps> {
-  // A shape can be shared by several trips, but all of them belong to one route.
-  const routeOfShape = new Map<string, RouteId>();
-  for (const trip of bundle.trips) routeOfShape.set(trip.s, trip.r);
+  const routesOfSegment = new Map<string, Set<RouteId>>();
+  for (const trip of bundle.trips) {
+    for (const key of trip.g) {
+      let routes = routesOfSegment.get(key);
+      if (!routes) {
+        routes = new Set();
+        routesOfSegment.set(key, routes);
+      }
+      routes.add(trip.r);
+    }
+  }
 
-  return {
-    type: 'FeatureCollection',
-    features: Object.entries(bundle.shapes).map(([shapeId, shape]) => {
-      const route = routeOfShape.get(shapeId) ?? '';
-      return {
+  const features = [];
+  for (const [key, routes] of routesOfSegment) {
+    const seg = bundle.segments[key];
+    for (const route of routes) {
+      features.push({
         type: 'Feature' as const,
-        geometry: { type: 'LineString' as const, coordinates: shape.c },
-        properties: {
-          shape: shapeId,
-          route,
-          color: bundle.routes[route]?.color ?? '#888888',
-        },
-      };
-    }),
-  };
+        geometry: { type: 'LineString' as const, coordinates: seg.c },
+        properties: { segment: key, route, color: bundle.routes[route]?.color ?? '#888888' },
+      });
+    }
+  }
+  // The published commuter lines last, so they draw over the long-distance
+  // routes that share their track, as they did when they were all there was.
+  const published = (f: { properties: TrackProps }) => (bundle.routes[f.properties.route]?.g ? 1 : 0);
+  features.sort((a, b) => published(a) - published(b));
+  return { type: 'FeatureCollection', features };
 }
 
 export function addTrackLayers(map: MapLibreMap, bundle: Bundle): void {

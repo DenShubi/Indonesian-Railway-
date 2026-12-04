@@ -4,7 +4,7 @@
  */
 import { stopName, type Network } from '../data/bundle';
 import { formatClock } from '../sim/clock';
-import type { TrainState } from '../sim/trains';
+import { nextStopAfter, type TrainState } from '../sim/trains';
 
 export interface TrainTooltip {
   /** Place the card above (x, y), in pixels within the map canvas. */
@@ -26,21 +26,23 @@ export function initTooltip(net: Network): TrainTooltip {
     const frames = state.trip.k;
     const rows: string[] = [];
 
+    // Previous and next are stops: the stations a train runs through are not
+    // where it has been or where it is going.
     if (state.dwelling) {
       rows.push(
         `<div class="tip-row"><span class="muted">At:</span> ${esc(stopName(bundle, state.toStop))} ` +
           `${formatClock(frames[state.nextIndex][1], false)}</div>`,
       );
-      const after = frames[state.nextIndex + 1];
-      if (after) {
+      const after = nextStopAfter(state.trip, state.nextIndex);
+      if (after >= 0) {
         rows.push(
-          `<div class="tip-row"><span class="muted">Next stop:</span> ${esc(stopName(bundle, after[3]))} ` +
-            `${formatClock(after[0], false)}</div>`,
+          `<div class="tip-row"><span class="muted">Next stop:</span> ${esc(stopName(bundle, frames[after][3]))} ` +
+            `${formatClock(frames[after][0], false)}</div>`,
         );
       }
     } else {
-      const previous = frames[state.nextIndex - 1];
-      if (previous) {
+      if (state.fromIndex < state.nextIndex) {
+        const previous = frames[state.fromIndex];
         rows.push(
           `<div class="tip-row"><span class="muted">Previous stop:</span> ${esc(stopName(bundle, previous[3]))} ` +
             `${formatClock(previous[1], false)}</div>`,
@@ -65,7 +67,7 @@ export function initTooltip(net: Network): TrainTooltip {
       const route = bundle.routes[state.trip.r];
       // Rebuilt only when the content would actually differ: this runs on every
       // mouse move over the fleet.
-      const next = `${state.trip.id}:${state.nextIndex}:${state.dwelling}`;
+      const next = `${state.trip.n}:${state.nextIndex}:${state.dwelling}`;
       if (next !== signature) {
         signature = next;
         el.style.setProperty('--chip', route.color);

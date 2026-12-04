@@ -3,29 +3,38 @@
  * scripts/make_bundle.py out of the GTFS feed in gtfs/.
  *
  * The on-disk field names are short on purpose (the bundle is shipped to the browser):
- *   stops  { n: name, y: lat, x: lon, g: region id }
- *   shapes { c: [[lon, lat], ...], d: [cumulative_km, ...] }   (c and d are parallel)
- *   trips  { id, n: train number, r: route_id, h: headsign, s: shape_id, k: keyframes }
- *   routes { name, color, rep: representative shape, g: region id }
- *   keyframe [arrival_s, departure_s, distance_km, stop_code]  (seconds from midnight)
+ *   stops    { n: name, y: lat, x: lon, g: region id or "", e: true if the position is estimated }
+ *   segments { "A>B": { c: [[lon, lat], ...], d: [km from A, ...] } }   (c and d are parallel)
+ *   trips    { n: run number (unique), r: route_id, h: headsign, c: category,
+ *              o: operator, f: FAKULTATIF, g: segment keys, k: keyframes }
+ *   routes   { name, color, c: category, g: region id or "" }
+ *   keyframe [arrival_s, departure_s, distance_km, stop_code, flags]
+ *
+ * Each piece of track is stored once, as a segment between two consecutive
+ * timetable stations, and a trip is its segments laid end to end: one segment
+ * between each two keyframes, so `k.length === g.length + 1`. A segment key may
+ * name a routing point after the station code (`KDO>SLO@platforms`), where a
+ * station's trains stand somewhere other than its marker.
+ *
+ * Times are seconds from midnight, and run past 86,400 for a trip that crosses
+ * midnight. Keyframe km are the cumulative km where the trip's segments join.
  */
 
-import { haversine, pointAtDist } from '../sim/geo';
+import { haversine } from '../sim/geo';
 
 export type RouteId = string;
 export type StopCode = string;
-export type ShapeId = string;
+export type SegmentKey = string;
+export type RegionId = string;
 
 export interface BundleRoute {
   name: string;
   color: string;
-  /** Representative shape id, used for the line's own overview geometry. */
-  rep: ShapeId;
-  /** Region id. */
+  /** Category, as the register prints it ("Argo", "Commuter Line Daop 1 Jak", "Barang"...). */
+  c: string;
+  /** Region id for the twelve published commuter lines; "" for every other route. */
   g: RegionId;
 }
-
-export type RegionId = string;
 
 export interface BundleRegion {
   id: RegionId;
@@ -33,8 +42,6 @@ export interface BundleRegion {
   subtitle: string;
   /** [south, west, north, east], as the pipeline's Overpass queries use. */
   bbox: [number, number, number, number];
-  /** Caveat about the timetable edition this region was built from, if any. */
-  note: string;
 }
 
 export interface BundleStop {
@@ -42,22 +49,58 @@ export interface BundleStop {
   y: number;
   x: number;
   g: RegionId;
+  /** True where the station's position is estimated rather than sourced. */
+  e?: boolean;
 }
 
+/** A distance-indexed polyline: a segment, or a trip's segments laid end to end. */
 export interface BundleShape {
   c: [number, number][];
   d: number[];
 }
 
-/** [arrival_s, departure_s, distance_km, stop_code] */
-export type Keyframe = [number, number, number, StopCode];
+/** Flag bit: the train runs through without stopping (the timetable's `Ls`). */
+export const PASS = 1;
+/** Flag bit: no time was printed for this row; the time is interpolated by distance. */
+export const ESTIMATED = 2;
+
+/** [arrival_s, departure_s, distance_km, stop_code, flags] */
+export type Keyframe = [number, number, number, StopCode, number];
+
+/**
+ * A row the train runs through. Reading `Ls` as a pass is an inference from the
+ * timetable's structure (one time where a stop has two); the document has no legend.
+ */
+export function isPass(k: Keyframe): boolean {
+  return (k[4] & PASS) !== 0;
+}
+
+/**
+ * Origin, destination, timed stop or untimed stop (`Berh Sb`, read as *berhenti*,
+ * "stops" — an inference, like `Ls`).
+ */
+export function isStop(k: Keyframe): boolean {
+  return (k[4] & PASS) === 0;
+}
+
+/** A time the timetable does not print, interpolated by distance. */
+export function isEstimated(k: Keyframe): boolean {
+  return (k[4] & ESTIMATED) !== 0;
+}
 
 export interface BundleTrip {
-  id: string;
+  /** Run number, unique across the bundle: the trip's id. */
   n: string;
   r: RouteId;
   h: string;
-  s: ShapeId;
+  /** Category, as on the route. */
+  c: string;
+  /** Operator: "KAI" or "KCI". */
+  o: string;
+  /** True for a FAKULTATIF run: a scheduled path that may not run. */
+  f: boolean;
+  /** Segment keys, one between each two keyframes. */
+  g: SegmentKey[];
   k: Keyframe[];
 }
 
@@ -65,7 +108,7 @@ export interface Bundle {
   regions: BundleRegion[];
   routes: Record<RouteId, BundleRoute>;
   stops: Record<StopCode, BundleStop>;
-  shapes: Record<ShapeId, BundleShape>;
+  segments: Record<SegmentKey, BundleShape>;
   trips: BundleTrip[];
 }
 
@@ -91,21 +134,20 @@ export interface Network {
   routeIds: RouteId[];
   bbox: Bbox;
   tripsByRoute: Map<RouteId, BundleTrip[]>;
-  /** Calls at each station, sorted by departure time. */
+  /** Calls at each station, sorted by departure time. Stops only: a pass is never a call. */
   callsByStop: Map<StopCode, StopCall[]>;
   /** Where each station is drawn: on the track, where trains actually stop. */
   stationPositions: Map<StopCode, StationPosition>;
   regions: BundleRegion[];
+  /** Routes per region id; routes outside the published regions are under "". */
   routeIdsByRegion: Map<RegionId, RouteId[]>;
 }
 
 /**
- * Stations are drawn at the point on the routed track where their trains stop,
- * not at the raw coordinate in the bundle. Several of the bundle's coordinates
- * came from fuzzy name matching and sit a few hundred metres - occasionally
- * kilometres - off the rail alignment; snapping keeps platforms and trains
- * together. `offsetM` is how far the raw coordinate was from the track, which is
- * the list of stations worth re-sourcing from OpenStreetMap later.
+ * Stations are drawn at the point on the track where their trains stop, not at
+ * the station's marker in the bundle. A marker can sit some way off the line its
+ * trains take: on a terminal road, across a junction, or (Karangtalun) beside
+ * track OpenStreetMap lacks. `offsetM` is how far the marker is from the drawn point.
  */
 export interface StationPosition {
   lon: number;
@@ -113,6 +155,12 @@ export interface StationPosition {
   rawLon: number;
   rawLat: number;
   offsetM: number;
+}
+
+/** The station code at one end of a segment key, without any routing point. */
+export function segmentStation(end: string): StopCode {
+  const at = end.indexOf('@');
+  return at < 0 ? end : end.slice(0, at);
 }
 
 export async function loadBundle(url: string): Promise<Bundle> {
@@ -123,19 +171,83 @@ export async function loadBundle(url: string): Promise<Bundle> {
   return bundle;
 }
 
-function validate(b: Bundle): void {
-  for (const key of ['regions', 'routes', 'stops', 'shapes', 'trips'] as const) {
+export function validate(b: Bundle): void {
+  for (const key of ['regions', 'routes', 'stops', 'segments', 'trips'] as const) {
     if (!b[key]) throw new Error(`bundle is missing "${key}"`);
   }
   if (!Array.isArray(b.trips) || b.trips.length === 0) throw new Error('bundle has no trips');
+  for (const [key, seg] of Object.entries(b.segments)) {
+    if (seg.c.length < 2 || seg.c.length !== seg.d.length) {
+      throw new Error(`segment ${key}: ${seg.c.length} points against ${seg.d.length} distances`);
+    }
+  }
   for (const trip of b.trips) {
-    if (!b.shapes[trip.s]) throw new Error(`trip ${trip.id} references unknown shape ${trip.s}`);
-    if (!b.routes[trip.r]) throw new Error(`trip ${trip.id} references unknown route ${trip.r}`);
-    if (trip.k.length < 2) throw new Error(`trip ${trip.id} has fewer than 2 keyframes`);
+    if (!b.routes[trip.r]) throw new Error(`trip ${trip.n} references unknown route ${trip.r}`);
+    if (trip.k.length < 2) throw new Error(`trip ${trip.n} has fewer than 2 keyframes`);
+    if (trip.k.length !== trip.g.length + 1) {
+      throw new Error(`trip ${trip.n}: ${trip.k.length} keyframes against ${trip.g.length} segments`);
+    }
+    trip.g.forEach((key, i) => {
+      if (!b.segments[key]) throw new Error(`trip ${trip.n} references unknown segment ${key}`);
+      const [from, to] = key.split('>');
+      if (segmentStation(from) !== trip.k[i][3] || segmentStation(to ?? '') !== trip.k[i + 1][3]) {
+        throw new Error(`trip ${trip.n}: segment ${key} does not join ${trip.k[i][3]} to ${trip.k[i + 1][3]}`);
+      }
+    });
   }
-  for (const [id, shape] of Object.entries(b.shapes)) {
-    if (shape.c.length !== shape.d.length) throw new Error(`shape ${id}: c/d length mismatch`);
+}
+
+/**
+ * Assembled shapes, cached per trip. Trips whose segment lists are identical (a
+ * commuter line's every run) share one assembled shape, built once per bundle.
+ */
+const shapeOfTrip = new WeakMap<BundleTrip, BundleShape>();
+const shapesByKey = new WeakMap<Bundle, Map<string, BundleShape>>();
+
+/**
+ * A trip's distance-indexed polyline: its segments laid end to end, each offset
+ * by the km of the keyframe it starts at. The coordinate pairs are the segments'
+ * own arrays, shared by reference rather than copied, so the island's 2,089 runs
+ * cost one array of references each rather than a copy of their track. Where one
+ * segment ends on the point the next begins, the point is kept once.
+ */
+export function assembleShape(bundle: Bundle, trip: BundleTrip): BundleShape {
+  const cached = shapeOfTrip.get(trip);
+  if (cached) return cached;
+
+  let byKey = shapesByKey.get(bundle);
+  if (!byKey) {
+    byKey = new Map();
+    shapesByKey.set(bundle, byKey);
   }
+  const key = trip.g.join(' ');
+  let shape = byKey.get(key);
+  if (!shape) {
+    const c: [number, number][] = [];
+    const d: number[] = [];
+    trip.g.forEach((segKey, i) => {
+      const seg = bundle.segments[segKey];
+      const offset = trip.k[i][2];
+      for (let j = 0; j < seg.c.length; j++) {
+        const point = seg.c[j];
+        const prev = c[c.length - 1];
+        if (j === 0 && prev && prev[0] === point[0] && prev[1] === point[1]) continue;
+        c.push(point);
+        d.push(offset + seg.d[j]);
+      }
+    });
+    shape = { c, d };
+    byKey.set(key, shape);
+  }
+  shapeOfTrip.set(trip, shape);
+  return shape;
+}
+
+/** The track point keyframe `i` of a trip sits on: where its segments join. */
+function jointPoint(bundle: Bundle, trip: BundleTrip, i: number): [number, number] {
+  if (i < trip.g.length) return bundle.segments[trip.g[i]].c[0];
+  const seg = bundle.segments[trip.g[i - 1]];
+  return seg.c[seg.c.length - 1];
 }
 
 export function buildNetwork(bundle: Bundle): Network {
@@ -148,6 +260,8 @@ export function buildNetwork(bundle: Bundle): Network {
     else tripsByRoute.set(trip.r, [trip]);
 
     trip.k.forEach((frame, idx) => {
+      // A pass is never a call: an Argo running through Tandes is not on its board.
+      if (!isStop(frame)) return;
       const call: StopCall = { trip, idx, arrival: frame[0], departure: frame[1] };
       const calls = callsByStop.get(frame[3]);
       if (calls) calls.push(call);
@@ -163,8 +277,8 @@ export function buildNetwork(bundle: Bundle): Network {
   let south = Infinity;
   let east = -Infinity;
   let north = -Infinity;
-  for (const shape of Object.values(bundle.shapes)) {
-    for (const [lon, lat] of shape.c) {
+  for (const seg of Object.values(bundle.segments)) {
+    for (const [lon, lat] of seg.c) {
       if (lon < west) west = lon;
       if (lon > east) east = lon;
       if (lat < south) south = lat;
@@ -172,7 +286,7 @@ export function buildNetwork(bundle: Bundle): Network {
     }
   }
 
-  const routeIdsByRegion = new Map<RegionId, RouteId[]>();
+  const routeIdsByRegion = new Map<RegionId, RouteId[]>([['', []]]);
   for (const region of bundle.regions) routeIdsByRegion.set(region.id, []);
   for (const [id, route] of Object.entries(bundle.routes)) {
     const list = routeIdsByRegion.get(route.g);
@@ -193,36 +307,51 @@ export function buildNetwork(bundle: Bundle): Network {
 }
 
 /**
- * For every stop, averages the on-track points where its trains are scheduled to
- * stand. Stops that no trip calls at keep their raw coordinate.
+ * Draws each station at the track point where most of its trains stop.
+ *
+ * A keyframe sits exactly where its trip's segments join, so every call at a
+ * station lands on one of a few joint points: one, for most stations, and one
+ * per routing point where a station has several (Solo Balapan's platforms,
+ * Brumbung's two lines, Cirebon Prujakan). The point with the most stopping
+ * trains is on the track by construction, and is where those trains stand.
+ *
+ * Averaging is what this must not do. Over passes and routing points, an
+ * average lands between the points trains use, where none of them stands:
+ * 250 m from where Surabaya Kota's trains stop, since its expresses run through
+ * further along, and at Brumbung 184 m and 434 m from its two. Nor is the marker
+ * safe to draw: Karangtalun's sits 1.36 km from where its trains stop, beside
+ * track OpenStreetMap lacks, and Brumbung's 607 m.
+ *
+ * A station only passed through is drawn where most trains pass it; one no trip
+ * reaches keeps its marker.
  */
 function snapStations(bundle: Bundle): Map<StopCode, StationPosition> {
-  const sums = new Map<StopCode, { lon: number; lat: number; n: number }>();
+  const stops = new Map<StopCode, Map<string, { at: [number, number]; n: number }>>();
+  const passes = new Map<StopCode, Map<string, { at: [number, number]; n: number }>>();
 
   for (const trip of bundle.trips) {
-    const shape = bundle.shapes[trip.s];
-    for (const frame of trip.k) {
-      const at = pointAtDist(shape, frame[2]);
-      const acc = sums.get(frame[3]);
-      if (acc) {
-        acc.lon += at.lon;
-        acc.lat += at.lat;
-        acc.n += 1;
-      } else {
-        sums.set(frame[3], { lon: at.lon, lat: at.lat, n: 1 });
+    trip.k.forEach((frame, i) => {
+      const at = jointPoint(bundle, trip, i);
+      const byCode = isStop(frame) ? stops : passes;
+      let points = byCode.get(frame[3]);
+      if (!points) {
+        points = new Map();
+        byCode.set(frame[3], points);
       }
-    }
+      const key = `${at[0]},${at[1]}`;
+      const point = points.get(key);
+      if (point) point.n += 1;
+      else points.set(key, { at, n: 1 });
+    });
   }
 
   const out = new Map<StopCode, StationPosition>();
   for (const [code, stop] of Object.entries(bundle.stops)) {
-    const acc = sums.get(code);
-    if (!acc) {
-      out.set(code, { lon: stop.x, lat: stop.y, rawLon: stop.x, rawLat: stop.y, offsetM: 0 });
-      continue;
-    }
-    const lon = acc.lon / acc.n;
-    const lat = acc.lat / acc.n;
+    const points = stops.get(code) ?? passes.get(code);
+    let best: { at: [number, number]; n: number } | null = null;
+    // Ties go to the point seen first, in bundle order, so the choice is stable.
+    for (const point of points?.values() ?? []) if (!best || point.n > best.n) best = point;
+    const [lon, lat] = best ? best.at : [stop.x, stop.y];
     out.set(code, {
       lon,
       lat,

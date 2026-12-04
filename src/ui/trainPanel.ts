@@ -3,7 +3,7 @@
  * a route diagram - a line in the service's own colour with a dot at every call,
  * the way Mini Tokyo 3D lists a train's stops.
  */
-import { stopName, type Network } from '../data/bundle';
+import { isPass, stopName, type Network } from '../data/bundle';
 import { formatClock } from '../sim/clock';
 import type { TrainState } from '../sim/trains';
 
@@ -32,7 +32,10 @@ export function renderTrainPanel(net: Network, state: TrainState, time: number, 
   const calls = frames
     .map((frame, index) => {
       const [arrival, departure, distance, code] = frame;
-      const done = index < state.nextIndex || (index === state.nextIndex && state.dwelling);
+      // nextIndex is the next stop, so a pass before it is done only once run through.
+      const done = isPass(frame)
+        ? index < state.nextIndex && distance <= state.distance
+        : index < state.nextIndex || (index === state.nextIndex && state.dwelling);
       const current = index === state.nextIndex;
       // Both times only where the train actually waits; one line otherwise.
       const times =

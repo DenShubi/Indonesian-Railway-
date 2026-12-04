@@ -10,6 +10,7 @@ import './styles.css';
 
 import type { Map as MapLibreMap, PointLike } from 'maplibre-gl';
 import {
+  assembleShape,
   buildNetwork,
   loadBundle,
   regionBounds,
@@ -173,7 +174,7 @@ async function boot(): Promise<void> {
   const selectedState = (): TrainState | null => {
     if (selection?.kind !== 'train') return null;
     const tripId = selection.tripId;
-    return states.find((state) => state.trip.id === tripId) ?? null;
+    return states.find((state) => state.trip.n === tripId) ?? null;
   };
 
   let detailSignature = '';
@@ -193,7 +194,7 @@ async function boot(): Promise<void> {
       const state = selectedState();
       if (!state) {
         // The train has finished its run, or its line was switched off.
-        const trip = net.bundle.trips.find((candidate) => candidate.id === tripId);
+        const trip = net.bundle.trips.find((candidate) => candidate.n === tripId);
         const signature = `gone:${tripId}`;
         if (signature !== detailSignature || force) {
           detailEl.classList.remove('hidden');
@@ -207,7 +208,7 @@ async function boot(): Promise<void> {
       }
       const signature = [
         'train',
-        state.trip.id,
+        state.trip.n,
         state.nextIndex,
         state.dwelling,
         follow,
@@ -281,9 +282,9 @@ async function boot(): Promise<void> {
     if (action === 'select-train') {
       const tripId = target.dataset['trip'];
       if (!tripId) return;
-      const trip = net.bundle.trips.find((candidate) => candidate.id === tripId);
+      const trip = net.bundle.trips.find((candidate) => candidate.n === tripId);
       if (trip) {
-        const state = trainAt(trip, net.bundle.shapes[trip.s], clock.time);
+        const state = trainAt(trip, assembleShape(net.bundle, trip), clock.time);
         if (state) map.easeTo({ center: [state.lon, state.lat], zoom: 12.5, duration: 900 });
       }
       selectTrain(tripId);
@@ -293,7 +294,7 @@ async function boot(): Promise<void> {
   map.on('click', (event) => {
     const train = trainLayer.pick(event.point);
     if (train) {
-      selectTrain(train.trip.id);
+      selectTrain(train.trip.n);
       return;
     }
     // A few pixels of slack: station dots are small at city zoom levels.
