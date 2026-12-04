@@ -79,6 +79,20 @@ describe('assembleShape', () => {
     expect(assembleShape(REAL, first).c[0]).toBe(REAL.segments[first.g[0]].c[0]);
   });
 
+  it('shares one shape between trips on the same segments, whose km must then agree', () => {
+    const b = bundleOf([EXPRESS(), trip('2', EXPRESS().g, EXPRESS().k.map((k) => [k[0] + 60, k[1] + 60, k[2], k[3], k[4]]))]);
+    expect(assembleShape(b, b.trips[0])).toBe(assembleShape(b, b.trips[1]));
+    const k = EXPRESS().k.map((f) => [...f] as Keyframe);
+    k[2][2] = 21;
+    const odd = bundleOf([EXPRESS(), trip('3', EXPRESS().g, k)]);
+    assembleShape(odd, odd.trips[0]);
+    expect(() => assembleShape(odd, odd.trips[1])).toThrow(/trip 3: keyframe C at 21 km, where another trip/);
+  });
+
+  it('finds every real trip on shared segments at the same km', () => {
+    expect(() => REAL.trips.forEach((t) => assembleShape(REAL, t))).not.toThrow();
+  });
+
   it('is cached per trip', () => {
     const b = bundleOf([EXPRESS()]);
     expect(assembleShape(b, b.trips[0])).toBe(assembleShape(b, b.trips[0]));

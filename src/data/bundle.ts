@@ -200,9 +200,18 @@ export function validate(b: Bundle): void {
 /**
  * Assembled shapes, cached per trip. Trips whose segment lists are identical (a
  * commuter line's every run) share one assembled shape, built once per bundle.
+ *
+ * The shape is offset by the keyframe km of the first trip to use it, and
+ * shared by segment list alone. That is safe because a keyframe's km is not
+ * data of its own: make_bundle.py writes it as the trip's segment lengths
+ * summed joint by joint (rounded to the metre at each), so two trips with the
+ * same segments have the same keyframe km, and verify:geometry fails a bundle
+ * where they are not where the segments join. A trip that shares a cached
+ * shape is still checked against the km it was built with, and a mismatch
+ * throws rather than drawing one trip on another's distances.
  */
 const shapeOfTrip = new WeakMap<BundleTrip, BundleShape>();
-const shapesByKey = new WeakMap<Bundle, Map<string, BundleShape>>();
+const shapesByKey = new WeakMap<Bundle, Map<string, { shape: BundleShape; km: number[] }>>();
 
 /**
  * A trip's distance-indexed polyline: its segments laid end to end, each offset
@@ -221,8 +230,8 @@ export function assembleShape(bundle: Bundle, trip: BundleTrip): BundleShape {
     shapesByKey.set(bundle, byKey);
   }
   const key = trip.g.join(' ');
-  let shape = byKey.get(key);
-  if (!shape) {
+  let built = byKey.get(key);
+  if (!built) {
     const c: [number, number][] = [];
     const d: number[] = [];
     trip.g.forEach((segKey, i) => {
@@ -236,11 +245,20 @@ export function assembleShape(bundle: Bundle, trip: BundleTrip): BundleShape {
         d.push(offset + seg.d[j]);
       }
     });
-    shape = { c, d };
-    byKey.set(key, shape);
+    built = { shape: { c, d }, km: trip.k.map((frame) => frame[2]) };
+    byKey.set(key, built);
+  } else {
+    const km = built.km;
+    const at = trip.k.findIndex((frame, i) => frame[2] !== km[i]);
+    if (at >= 0) {
+      throw new Error(
+        `trip ${trip.n}: keyframe ${trip.k[at][3]} at ${trip.k[at][2]} km, where another trip on ` +
+          `the same segments has ${km[at]}; keyframe km must be the segments' lengths summed`,
+      );
+    }
   }
-  shapeOfTrip.set(trip, shape);
-  return shape;
+  shapeOfTrip.set(trip, built.shape);
+  return built.shape;
 }
 
 /** The track point keyframe `i` of a trip sits on: where its segments join. */
