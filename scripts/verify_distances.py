@@ -27,7 +27,11 @@ the tables. Everything below fails the build when it fails:
   * every segment's routed length agreeing with the tables' km between its
     ends, where the tables print one, by build_shapes.py's own guards: the
     detour bound above, the short bound below, and the km each allowed-short
-    pair (SHORT) and routing point (POINTS) pins.
+    pair (SHORT) and routing point (POINTS) pins. Beyond those, a segment
+    neither pins nor allows must be within TABLE_SLACK (25%) of its table km,
+    which build_shapes.py only reports: its detour bound, 1.5 times the km
+    plus one, lets a segment routed 1.4 times its length through, and on a
+    long run so does the routed gate.
 
 How a run is measured (measure_run()). Its stations the tables know are taken
 in printed order and routed with topology.route_relasi(), every interior one a
@@ -546,7 +550,9 @@ def segment_problems(segments: dict, tables: dict, points=None
     whose ends the tables print a km between is held as build_shapes.py held it
     when it routed it: within SHORT_PIN_KM of the km its routing point pins, or
     of the km SHORT allows a known-short pair; otherwise under the detour bound
-    and over the short bound. One more than TABLE_SLACK off is reported.
+    and over the short bound, and, more tightly than build_shapes.py, within
+    TABLE_SLACK of its table km. One more than TABLE_SLACK off is reported
+    whether pinned, allowed or not.
     """
     failures, reports, tabled = [], [], 0
     for key in sorted(segments):
@@ -578,6 +584,9 @@ def segment_problems(segments: dict, tables: dict, points=None
         if km < min(kms) * SHORT_GUARD - SHORT_GUARD_KM:
             failures.append(f'{key}: {km:.3f} km, under the short bound for the '
                             f"tables' {min(kms):.3f}")
+        elif abs(km / table - 1) > TABLE_SLACK:
+            failures.append(f'{key}: {km:.3f} km, more than {TABLE_SLACK:.0%} from the '
+                            f"tables' {table:.3f}, and no pin or allowance says why")
     return failures, reports, tabled
 
 

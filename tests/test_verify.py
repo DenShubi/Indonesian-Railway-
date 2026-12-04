@@ -402,15 +402,19 @@ def test_a_segment_with_no_table_km_is_not_judged():
 
 def test_a_segment_over_the_detour_bound_or_under_the_short_bound_fails():
     # 10 km in the tables: the detour bound is 16 km, the short bound 8.3.
-    assert segment_problems({'A>B': _seg(15.9)}, TABLES, {})[0] == []
-    assert segment_problems({'A>B': _seg(16.1)}, TABLES, {})[0]
+    assert 'over the detour bound' in segment_problems({'A>B': _seg(16.1)}, TABLES, {})[0][0]
     assert segment_problems({'A>B': _seg(8.4)}, TABLES, {})[0] == []
-    assert segment_problems({'A>B': _seg(8.2)}, TABLES, {})[0]
+    assert 'under the short bound' in segment_problems({'A>B': _seg(8.2)}, TABLES, {})[0][0]
 
 
-def test_a_segment_far_from_its_table_km_is_reported():
-    failures, reports, _ = segment_problems({'A>B': _seg(13.0)}, TABLES, {})
-    assert failures == [] and 'A>B' in reports[0]
+def test_a_segment_more_than_a_quarter_over_its_table_km_fails_inside_the_detour_bound():
+    # A route 1.4 times as long as the tables', as Brebes - Bulakamba was
+    # routed on a broken copy, is inside build_shapes.py's detour bound, and,
+    # on runs of 130 km, inside the routed gate too.
+    assert segment_problems({'A>B': _seg(12.4)}, TABLES, {})[0] == []
+    failures, reports, _ = segment_problems({'A>B': _seg(12.6)}, TABLES, {})
+    assert 'more than 25%' in failures[0] and 'A>B' in reports[0]
+    assert segment_problems({'A>B': _seg(14.0)}, TABLES, {})[0]
 
 
 def test_a_segment_at_a_routing_point_is_held_to_its_pin():
