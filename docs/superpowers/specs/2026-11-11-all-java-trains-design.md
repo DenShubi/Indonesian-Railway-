@@ -314,9 +314,13 @@ Keyframes carry their kind, and the runtime uses it in exactly three places:
 - **The route diagram** in `trainPanel.ts` lists stops, and marks an estimated
   time as estimated.
 - **Easing** in `trains.ts` happens only at stops: a train accelerates away from
-  a stop and brakes into one over a bounded distance (about 2 km), and runs at
-  constant speed through passes. Easing on every keyframe would brake an express
-  at each of the stations it runs through.
+  a stop and brakes into one over a bounded distance (`EASE_KM`, 2 km), and never
+  slows for a pass. Between stops, km over time is a monotone cubic (PCHIP)
+  through every keyframe: zero speed at stops, and at a pass the time-weighted
+  harmonic mean of the average speeds either side, so speed changes smoothly
+  where the timetable's average changes. Easing on every keyframe would brake an
+  express at each of the stations it runs through; a piecewise-constant speed
+  between passes would jump at them (463 passes stepped by more than 2×).
 
 `activeTrains()` gains a precomputed `[firstDeparture, lastArrival]` index so a
 frame only evaluates runs that are plausibly out, since there are now about
