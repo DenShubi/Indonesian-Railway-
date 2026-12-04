@@ -301,6 +301,87 @@ def test_fakultatif_runs_are_the_register_s(bundle):
     assert all(t['f'] == ('F' in t['n']) for t in bundle['trips'])
 
 
+# Each field held to the file it comes from. Reproducing the bundle (the last
+# test) proves only that the build is deterministic, not that it is right: a
+# build writing every segment as [lat, lon] reproduces itself perfectly.
+
+def _rows(path: pathlib.Path, rebuild: str) -> list[dict]:
+    if not path.exists():
+        committed(path, rebuild)
+    return list(csv.DictReader(open(path, encoding='utf-8')))
+
+
+def _json(path: pathlib.Path, rebuild: str):
+    if not path.exists():
+        committed(path, rebuild)
+    return json.loads(path.read_text(encoding='utf-8'))
+
+
+def test_every_segment_is_gtfs_segments_txt_point_for_point_as_lon_lat(bundle):
+    points = defaultdict(list)
+    for r in _rows(ROOT / 'gtfs' / 'segments.txt', 'scripts/build_shapes.py'):
+        points[r['segment_id']].append((int(r['pt_sequence']), r))
+    assert set(points) == set(bundle['segments'])
+    for key, pts in points.items():
+        pts = [r for _, r in sorted(pts, key=lambda p: p[0])]
+        seg = bundle['segments'][key]
+        assert seg['c'] == [[round(float(r['pt_lon']), 5), round(float(r['pt_lat']), 5)]
+                            for r in pts], key
+        assert seg['d'] == [round(float(r['dist_traveled']), 3) for r in pts], key
+    # Java lies between 105 and 115 degrees east and 5 and 9 south: lon first.
+    for seg in bundle['segments'].values():
+        assert all(105 < lon < 115 and -9 < lat < -5 for lon, lat in seg['c'])
+
+
+def test_every_stop_is_its_row_of_stations_csv(bundle):
+    rows = _rows(ROOT / 'data' / 'stations.csv', 'scripts/build_stations.py')
+    assert set(bundle['stops']) == {r['code'] for r in rows}
+    for r in rows:
+        stop = bundle['stops'][r['code']]
+        assert stop == {'n': r['name'], 'y': round(float(r['lat']), 5),
+                        'x': round(float(r['lon']), 5), 'g': r['region'],
+                        **({'e': True} if r['source'] == 'estimated' else {})}, r['code']
+    assert sum(s.get('e', False) for s in bundle['stops'].values()) == 11
+    assert {s['g'] for s in bundle['stops'].values()} == {'', 'surabaya', 'bandung',
+                                                          'yogyakarta'}
+
+
+def test_a_trip_s_category_and_operator_are_its_register_row_s(bundle):
+    trains = _json(ROOT / 'data' / 'gapeka' / 'trains.json', 'scripts/parse_gapeka.py')
+    row_of = {no: t for t in trains['trains'] for no in t['runs']}
+    operator = {'PT. KAI': 'KAI', 'PT. KCI': 'KCI'}
+    for t in bundle['trips']:
+        assert (t['c'], t['o']) == (row_of[t['n']]['category'],
+                                    operator[row_of[t['n']]['operator']]), t['n']
+    assert {t['o'] for t in bundle['trips']} == {'KAI', 'KCI'}
+
+
+def test_a_trip_s_route_and_headsign_are_the_feed_s(bundle):
+    feed = {r['trip_id']: r for r in _rows(ROOT / 'gtfs' / 'trips.txt',
+                                           'scripts/build_gtfs.py')}
+    assert set(feed) == {t['n'] for t in bundle['trips']}
+    for t in bundle['trips']:
+        assert (t['r'], t['h']) == (feed[t['n']]['route_id'], feed[t['n']]['trip_headsign'])
+
+
+def test_a_route_s_name_and_category_are_the_feed_s(bundle):
+    feed = {r['route_id']: r for r in _rows(ROOT / 'gtfs' / 'routes.txt',
+                                            'scripts/build_gtfs.py')}
+    assert set(feed) == set(bundle['routes'])
+    for rid, route in bundle['routes'].items():
+        assert (route['name'], route['c']) == (feed[rid]['route_long_name'],
+                                               feed[rid]['route_desc']), rid
+    names = [r['name'] for r in bundle['routes'].values()]
+    assert len(names) == len(set(names))       # Ambarawa and Banyubiru told apart
+
+
+def test_the_regions_are_regions_json_s_published_ones(bundle):
+    regions = _json(ROOT / 'data' / 'regions.json', 'its own commit; it is hand-written')
+    assert bundle['regions'] == [
+        {'id': r['id'], 'name': r['name'], 'subtitle': r['subtitle'], 'bbox': r['bbox']}
+        for r in regions if r['id'] != 'java']
+
+
 def test_the_bundle_gzips_under_the_target(bundle_bytes):
     assert len(gzip.compress(bundle_bytes)) < TARGET_GZ
 
