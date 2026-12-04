@@ -5,7 +5,11 @@ way the tables can mislead a plain route through every via. The rest hold the
 committed GAPEKA 2026 files to the check, as `npm run verify:gapeka` does.
 """
 import json
+import math
 import pathlib
+import re
+import shutil
+import subprocess
 
 import pytest
 
@@ -15,8 +19,9 @@ from scripts.build_gtfs import run_from_record
 from scripts.gapeka.tables import Corridor
 from scripts.gapeka.timetables import Row, Run
 from scripts.gapeka.topology import build_topology
-from scripts.verify_distances import (GATE, REPORT, Stretch, band, check_row, gate,
-                                      graph_from, measure_run, printed_time_problems,
+from scripts.verify_distances import (CHORDS, GATE, HOLE_SLACK, HOLES, REPORT, Chord, Hole,
+                                      Stretch, band, check_row, gate, graph_from,
+                                      hole_problems, measure_run, printed_time_problems,
                                       run_distance, segment_problems)
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -91,6 +96,7 @@ def test_a_station_a_chord_measures_across_is_passed_over():
     for codes in (['JAKK', 'KPB', 'AC', 'TPK'], ['TPK', 'AC', 'KPB', 'JAKK']):
         m = measure_run(JAKARTA, codes)
         assert (m.km, m.unmeasured, m.passed_over) == (8.115, (), ('KPB',))
+        assert [(c.a, c.b) for c in m.chords] == [(codes[0], codes[-1])]
 
 
 def test_a_chord_is_not_taken_where_the_run_s_own_stations_measure():
@@ -105,6 +111,62 @@ def test_a_run_record_and_a_run_measure_alike():
             ['D', 'Delta', 90, 600, None, 'destination', '']]
     record = {'no': '9', 'service': 'Test', 'origin': 'A', 'destination': 'D', 'rows': rows}
     assert run_distance(LINE, record) == run_distance(LINE, run_from_record(record)) == 30.0
+
+
+# --- the holes the tables have, and only those -----------------------------------
+
+def _row_of(codes: list[str], kms: list[float], register: float, no: str = '9'):
+    """A one-run register row over `codes`, its keyframes at `kms`."""
+    rows = tuple(Row(c, c, 90, 60 * i, 60 * i, 'stop', '') for i, c in enumerate(codes))
+    run = Run(no, 'Test', codes[0], codes[-1], rows)
+    trip = {'n': no, 'k': [[60 * i, 60 * i, km, c, 0] for i, (c, km) in enumerate(zip(codes, kms))]}
+    return {'no': no, 'service': 'Test', 'km': register, 'runs': [no]}, {no: run}, {no: trip}
+
+
+def test_two_stations_swapped_in_a_run_fail_though_the_row_still_agrees():
+    # A - C - B - D: the tables route A to C through B, which the run prints
+    # later, so A - C is measured as a stretch they do not cover, and C - D as
+    # the chord across B -- as KA 1 with Kandangan and Benowo swapped was. The
+    # routed track makes up the rest, so the row agrees with the register;
+    # only the stretch and the chord, neither a known hole, give it away.
+    train, runs, trips = _row_of(['A', 'C', 'B', 'D'], [0.0, 20.0, 30.0, 40.0], 30.0)
+    c = check_row(LINE, train, runs, trips)
+    assert c.unmeasured == (('9', Stretch('A', 'C'), 20.0),) and c.off == 0.0
+    assert c.chords == (('9', Stretch('C', 'D', ('B',)), ('B',)),)
+    problems = hole_problems([c])
+    assert len(problems) == 2
+    assert 'A - C is not measured by the tables' in problems[0]
+    assert 'C - D straight across B' in problems[1]
+
+
+def test_a_known_hole_passes_within_its_slack_either_way_round(monkeypatch):
+    monkeypatch.setattr(verify_distances, 'HOLES', (Hole('C', 'Q', 4.0, 'test'),))
+    for km in (4.0 * (1 + HOLE_SLACK) - 0.001, 4.0 * (1 - HOLE_SLACK) + 0.001):
+        for codes, kms in ((['A', 'B', 'C', 'Q'], [0.0, 10.0, 20.0, 20.0 + km]),
+                           (['Q', 'C', 'B'], [0.0, km, km + 10.0])):
+            c = check_row(LINE, *_row_of(codes, kms, kms[-1]))
+            assert c.unmeasured and hole_problems([c]) == []
+
+
+def test_a_known_hole_routed_more_than_its_slack_off_fails(monkeypatch):
+    # Pangrango's last 3.9 km routed twice over is under 2% of its 56.7 km row.
+    monkeypatch.setattr(verify_distances, 'HOLES', (Hole('C', 'Q', 4.0, 'test'),))
+    for km in (4.0 * (1 + HOLE_SLACK) + 0.002, 4.0 * (1 - HOLE_SLACK) - 0.002, 8.0):
+        c = check_row(LINE, *_row_of(['A', 'B', 'C', 'Q'], [0.0, 10.0, 20.0, 20.0 + km],
+                                     20.0 + km))
+        assert 'from the 4.000 its hole pins' in hole_problems([c])[0]
+
+
+def test_a_chord_the_tables_are_not_known_to_print_fails(monkeypatch):
+    train, runs, trips = _row_of(['JAKK', 'KPB', 'AC', 'TPK'], [0.0, 1.4, 3.0, 8.1], 8.115)
+    c = check_row(JAKARTA, train, runs, trips)
+    assert c.chords == (('9', Stretch('JAKK', 'TPK', ('KPB', 'AC')), ('KPB',)),)
+    assert hole_problems([c]) == []
+    monkeypatch.setattr(verify_distances, 'CHORDS', ())
+    assert 'straight across KPB' in hole_problems([c])[0]
+    # Nor does a pinned chord's pair pass across stations it does not name.
+    monkeypatch.setattr(verify_distances, 'CHORDS', (Chord('JAKK', 'TPK', ('AK',), 'test'),))
+    assert hole_problems([c])
 
 
 # --- the gate -------------------------------------------------------------------
@@ -314,6 +376,28 @@ def test_tanah_abang_manggarai_is_unmeasured_and_kampungbandan_passed_over(graph
     assert (m.km, m.passed_over) == (8.115, ('KPB',))
 
 
+def test_every_unmeasured_stretch_and_chord_is_a_known_hole(checks):
+    assert hole_problems(checks.values()) == []
+    seen = {frozenset((s.a, s.b)) for c in checks.values() for _, s, _ in c.unmeasured}
+    assert seen == {frozenset((h.a, h.b)) for h in HOLES}
+    chords = {(frozenset((s.a, s.b)), across) for c in checks.values() for _, s, across in c.chords}
+    assert chords == {(frozenset((ch.a, ch.b)), ch.across) for ch in CHORDS}
+
+
+def test_each_hole_is_pinned_to_the_km_the_register_implies(checks):
+    # A row whose only unmeasured stretches are one hole implies the hole's km:
+    # its register km less the tables' km, per stretch. Every row but
+    # 5505-5506, the register's own inconsistency, agrees to the metre.
+    for hole in HOLES:
+        implied = {}
+        for no, c in checks.items():
+            if c.unmeasured and all(hole.joins(s.a, s.b) for _, s, _ in c.unmeasured):
+                implied[no] = round((c.register - c.tables) / len(c.unmeasured), 3)
+        assert implied, hole
+        off = {no: km for no, km in implied.items() if km != hole.km}
+        assert off == ({'5505-5506': 2.929} if hole.a == 'THB' else {}), hole
+
+
 def test_every_register_row_with_a_timetable_is_measured_and_within_the_gate(checks, trains):
     assert len(checks) == 1811
     assert sorted(set(trains) - set(checks)) == ['R951', 'R952', 'R953', 'R954']
@@ -333,6 +417,96 @@ def test_the_one_row_over_three_percent_is_the_register_s_own_inconsistency(chec
 
 def test_every_printed_time_reaches_the_committed_bundle(runs, trips):
     assert printed_time_problems(list(runs.values()), trips) == []
+
+
+# --- verify:geometry -----------------------------------------------------------
+
+def test_verify_geometry_allows_the_reversals_build_shapes_allows():
+    from scripts.build_shapes import REVERSALS
+    text = (ROOT / 'scripts' / 'check-geometry.mjs').read_text(encoding='utf-8')
+    block = text[text.index('const REVERSALS = {'):]
+    block = block[:block.index('};')]
+    named = {tuple(k.split()): int(m) for k, m in re.findall(r"'([A-Z@ ]+)': (\d+)", block)}
+    assert named == {codes: minutes for codes, (minutes, _) in REVERSALS.items()}
+
+
+def _geometry(bundle: dict, tmp_path: pathlib.Path) -> subprocess.CompletedProcess:
+    node = shutil.which('node')
+    if node is None:
+        pytest.fail('node is not on PATH; verify:geometry needs it')
+    path = tmp_path / 'bundle.json'
+    path.write_text(json.dumps(bundle), encoding='utf-8')
+    return subprocess.run([node, str(ROOT / 'scripts' / 'check-geometry.mjs'), str(path)],
+                          capture_output=True, text=True, encoding='utf-8')
+
+
+def _hav_km(a, b):
+    p = math.pi / 180
+    h = (math.sin((b[1] - a[1]) * p / 2) ** 2
+         + math.cos(a[1] * p) * math.cos(b[1] * p) * math.sin((b[0] - a[0]) * p / 2) ** 2)
+    return 2 * 6371.0088 * math.asin(math.sqrt(h))
+
+
+def _segment(lon0: float, lon1: float) -> dict:
+    """A straight segment along latitude -7, a point every 0.001 degree."""
+    n = round(abs(lon1 - lon0) / 0.001)
+    c = [[round(lon0 + (lon1 - lon0) * i / n, 5), -7.0] for i in range(n + 1)]
+    d = [0.0]
+    for a, b in zip(c, c[1:]):
+        d.append(round(d[-1] + _hav_km(a, b), 3))
+    return {'c': c, 'd': d}
+
+
+def _tiny_bundle(trips: list[dict]) -> dict:
+    """Gubeng, Sidotopo and Surabaya Kota on one line, west to east."""
+    segments = {'SGU>SDT': _segment(110.0, 110.01), 'SDT>SB': _segment(110.01, 110.02),
+                'SDT>SGU': _segment(110.01, 110.0), 'SB>SDT': _segment(110.02, 110.01)}
+    stops = {c: {'n': c, 'x': x, 'y': -7.0, 'g': ''}
+             for c, x in (('SGU', 110.0), ('SDT', 110.01), ('SB', 110.02))}
+    used = {k for t in trips for k in t['g']}
+    return {'regions': [], 'routes': {'R': {'name': 'R', 'color': '#000000', 'c': 'X', 'g': ''}},
+            'stops': stops, 'segments': {k: v for k, v in segments.items() if k in used},
+            'trips': trips}
+
+
+def _trip(n: str, g: list[str], codes: list[str], middle: tuple[int, int, int]) -> dict:
+    """A trip over `g`, its middle keyframe (arrival, departure, flags) as given."""
+    kms = [0.0]
+    for key in g:
+        kms.append(round(kms[-1] + _segment(0, 0.01)['d'][-1], 3))
+    arr, dep, flags = middle
+    k = [[0, 0, kms[0], codes[0], 0], [arr, dep, kms[1], codes[1], flags],
+         [dep + 600, dep + 600, kms[2], codes[2], 0]]
+    return {'n': n, 'r': 'R', 'h': codes[-1], 'c': 'X', 'o': 'KAI', 'f': False, 'g': g, 'k': k}
+
+
+def test_verify_geometry_passes_a_run_that_runs_straight_through(tmp_path):
+    trip = _trip('1', ['SGU>SDT', 'SDT>SB'], ['SGU', 'SDT', 'SB'], (600, 600, 1))
+    p = _geometry(_tiny_bundle([trip]), tmp_path)
+    assert p.returncode == 0, p.stderr
+
+
+def test_verify_geometry_fails_a_run_that_turns_back_where_its_segments_meet(tmp_path):
+    # As a run printing two stations swapped is drawn: out past one, and back.
+    trip = _trip('1', ['SGU>SDT', 'SDT>SGU'], ['SGU', 'SDT', 'SGU'], (600, 4200, 0))
+    p = _geometry(_tiny_bundle([trip]), tmp_path)
+    assert p.returncode == 1 and 'KA 1 @ SDT: turns 180 degrees' in p.stderr
+
+
+def test_verify_geometry_keeps_a_named_reversal_only_at_a_long_enough_timed_stop(tmp_path):
+    # Sidotopo's reversal is real: from Gubeng in, and out to Surabaya Kota,
+    # here drawn back along the same track.
+    g = ['SGU>SDT', 'SDT>SGU']
+    for middle, ok in (((600, 600 + 30 * 60, 0), True), ((600, 600 + 29 * 60, 0), False),
+                       ((600, 600, 1), False), ((600, 600 + 40 * 60, 2), False)):
+        trip = _trip('1', g, ['SGU', 'SDT', 'SB'], middle)
+        bundle = _tiny_bundle([trip])
+        bundle['segments']['SDT>SB'] = bundle['segments'].pop('SDT>SGU')
+        trip['g'] = ['SGU>SDT', 'SDT>SB']
+        p = _geometry(bundle, tmp_path)
+        assert (p.returncode == 0) == ok, (middle, p.stdout, p.stderr)
+        if ok:
+            assert 'KA 1 at SDT, 180 degrees' in p.stdout
 
 
 def test_every_committed_segment_agrees_with_its_table_km(bundle):

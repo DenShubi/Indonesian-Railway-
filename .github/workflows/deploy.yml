@@ -38,11 +38,13 @@ jobs:
         continue-on-error: true
       - run: pip install -r requirements.txt
       - run: npm ci
-      # The bundle's structure: segments, trips, keyframe km and times.
+      # The bundle's structure: segments, trips, keyframe km and times, and no
+      # run turning back where two segments meet but at a named reversal.
       - run: npm run verify:geometry
       # GAPEKA 2026 against itself and the bundle: every register row within
-      # 10% of its km through the distance tables, every printed time in the
-      # bundle unchanged, every segment within its bounds against the tables.
+      # 10% of its km through the distance tables, nothing left unmeasured but
+      # the tables' two known holes, every printed time in the bundle
+      # unchanged, every segment within its bounds against the tables.
       - run: npm run verify:gapeka
       # Build against the site's real base path, so the bundle keeps working if
       # the repository is ever renamed.

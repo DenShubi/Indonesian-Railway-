@@ -14,6 +14,9 @@
  *   - keyframe km going backwards, or outside the trip's assembled length, or
  *     not where its segments join
  *   - times going backwards, or a departure before its arrival
+ *   - a trip turning back sharply where two of its segments meet, bar the
+ *     reversals REVERSALS names, at a stop long enough to change ends. A run
+ *     whose stations are out of order is drawn doubling back at a joint.
  *
  * Reports (without failing) how far each station's marker sits from the point
  * its trains are drawn at. A routing point (build_shapes.POINTS) can sit up to
@@ -61,6 +64,53 @@ function pointAtDist({ c, d }, km) {
   return [c[lo][0] + (c[hi][0] - c[lo][0]) * f, c[lo][1] + (c[hi][1] - c[lo][1]) * f];
 }
 
+// A heading change over TURN_LIMIT degrees within TURN_SPAN metres either side
+// of where two segments meet is a train turning round (build_shapes.py's
+// TURN_SPAN and TURN_LIMIT). No curve on a running line is that tight.
+const TURN_SPAN_M = 40;
+const TURN_LIMIT_DEG = 100;
+
+// The joints a run really does turn round at, as build_shapes.REVERSALS names
+// them: "before station after" -> the minutes the run must stand there, timed,
+// to change ends. tests/test_verify.py holds this to build_shapes.REVERSALS.
+const REVERSALS = {
+  'SGU SDT SB': 30, // the Ketandan freight reverses in Sidotopo yard
+  'SB SDT SGU': 30,
+};
+
+/** Radians, of the way from p to q ([lon, lat]) on a local plane. */
+function heading(p, q) {
+  return Math.atan2(q[1] - p[1], (q[0] - p[0]) * Math.cos((p[1] * Math.PI) / 180));
+}
+
+/**
+ * Degrees a run turns where segment `into` ends and segment `out` begins: the
+ * sharpest turn at any point within TURN_SPAN_M of the joint, each point's turn
+ * taken between its heading from the point TURN_SPAN_M back and its heading to
+ * the point TURN_SPAN_M on, as build_shapes.joint_turn() takes it.
+ */
+function jointTurn(into, out) {
+  const path = into.concat(out.slice(1));
+  const at = [0];
+  for (let i = 1; i < path.length; i += 1) at.push(at[i - 1] + haversineKm(path[i - 1], path[i]) * 1000);
+  const near = at[into.length - 1];
+  let worst = 0;
+  for (let i = 1; i < path.length - 1; i += 1) {
+    if (Math.abs(at[i] - near) > TURN_SPAN_M) continue;
+    let j = i - 1;
+    while (j > 0 && at[i] - at[j] < TURN_SPAN_M) j -= 1;
+    let k = i + 1;
+    while (k < path.length - 1 && at[k] - at[i] < TURN_SPAN_M) k += 1;
+    const turn = heading(path[i], path[k]) - heading(path[j], path[i]);
+    const wrapped = ((((turn + Math.PI) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI)) - Math.PI;
+    worst = Math.max(worst, (Math.abs(wrapped) * 180) / Math.PI);
+  }
+  return worst;
+}
+
+/** The station code at one end of a segment key, without any routing point. */
+const station = (end) => end.split('@')[0];
+
 const errors = [];
 
 // --- the segment library ---
@@ -84,6 +134,9 @@ for (const [key, seg] of Object.entries(bundle.segments)) {
 
 // --- the trips ---
 const used = new Set();
+/** "into out" -> degrees turned where the two segments meet, measured once */
+const turns = new Map();
+const reversals = [];
 /** stop code -> smallest distance from its marker to where a train is drawn there */
 const offsets = new Map();
 let keyframes = 0;
@@ -114,6 +167,22 @@ for (const trip of bundle.trips) {
     joints.push(round3(joints[i] + segs[i].d[segs[i].d.length - 1]));
   }
   const length = joints[joints.length - 1];
+
+  for (let i = 1; i < segs.length; i += 1) {
+    const pair = `${trip.g[i - 1]} ${trip.g[i]}`;
+    if (!turns.has(pair)) turns.set(pair, jointTurn(segs[i - 1].c, segs[i].c));
+    const deg = turns.get(pair);
+    if (deg <= TURN_LIMIT_DEG) continue;
+    const [arrival, departure, , code, flags] = trip.k[i];
+    const codes = `${station(trip.g[i - 1].split('>')[0])} ${code} ${station(trip.g[i].split('>')[1])}`;
+    const minutes = REVERSALS[codes];
+    // A timed stop (no pass or estimated bit) standing long enough to change ends.
+    if (minutes !== undefined && flags === 0 && departure - arrival >= minutes * 60) {
+      reversals.push(`${id} at ${code}, ${deg.toFixed(0)} degrees`);
+    } else {
+      errors.push(`${id} @ ${code}: turns ${deg.toFixed(0)} degrees where ${trip.g[i - 1]} meets ${trip.g[i]}`);
+    }
+  }
 
   let prevDist = -Infinity;
   let prevTime = -Infinity;
@@ -161,6 +230,9 @@ console.log(
 console.log('\nstation marker vs where its trains are drawn (the nearest of its calls):');
 for (const [band, n] of Object.entries(bands)) console.log(`  ${band.padEnd(12)} ${n}`);
 
+console.log(`
+reversals where two segments meet, named in REVERSALS: ${reversals.join('; ') || 'none'}`);
+
 const worst = [...offsets.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8);
 console.log('\nlargest offsets:');
 for (const [code, off] of worst) {
@@ -174,5 +246,5 @@ if (errors.length) {
 }
 console.log(
   '\nstructure OK: segments measure their points, references resolve, ' +
-    'trips meet end to end, km and times are monotonic',
+    'trips meet end to end without turning back, km and times are monotonic',
 );

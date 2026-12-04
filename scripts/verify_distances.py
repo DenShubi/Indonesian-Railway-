@@ -48,6 +48,20 @@ much of the row's km came from track rather than from the tables. The routed
 km is an independent figure -- OSM's track, not the register -- so the row
 still has to agree with the register on the measure the tables cannot give.
 
+Those rules hold anywhere, so they could hide a fault as easily as a gap in
+the tables: two stations swapped in a run make the tables double back, and
+the rules would measure round the swap as one more unmeasured stretch or
+chord, with the row still inside the gate. So the holes the tables really
+have are named, with their evidence, and anything else fails:
+
+  * HOLES: the stretches no table measures, Tanah Abang - Manggarai and
+    Batutulis - Bogor Paledang, either way round. Each is pinned to the km
+    the register implies for it, and every run's routed km over it must be
+    within HOLE_SLACK (5%) of that, so a stretch routed the wrong way fails
+    even where the row's total would hide it.
+  * CHORDS: the readings measured across a station, JAKK - TPK across
+    Kampungbandan. A chord between other stations, or across another, fails.
+
 Usage:  python scripts/verify_distances.py
 """
 import functools
@@ -84,6 +98,9 @@ ROUNDING_KM = 0.002
 PRINTED = ('origin', 'destination', 'stop', 'pass')
 # The bundle's keyframe flag for an estimated time (make_bundle.ESTIMATED).
 ESTIMATED = 2
+# A run's routed km over a hole in the tables may be this far, as a fraction,
+# from the km its HOLES entry pins.
+HOLE_SLACK = 0.05
 
 
 @dataclass(frozen=True)
@@ -100,6 +117,53 @@ class Stretch:
 
 
 @dataclass(frozen=True)
+class Hole:
+    """A stretch no distance table measures, from `a` to `b` either way round,
+    whatever the run prints between. `km` is what the register implies for it:
+    a row's km less the tables' km over the rest of its runs, which every row
+    running only this hole agrees on (test_verify pins that)."""
+    a: str
+    b: str
+    km: float
+    why: str
+
+    def joins(self, a: str, b: str) -> bool:
+        return {a, b} == {self.a, self.b}
+
+
+HOLES = (
+    Hole('THB', 'MRI', 6.026,
+         "page 1877's matrix is titled KPB-DU-THB-MRI but stops at THB, as it "
+         "did in 2025, so no table measures Tanah Abang - Manggarai; 351 rows "
+         "imply 6.026 km for it (5505-5506, the register's own inconsistency, "
+         "2.929)"),
+    Hole('BTT', 'BOP', 3.928,
+         "Pangrango (KA 265-272) ends at Bogor Paledang, BOP, which no table "
+         "prints; all eight of its rows imply 3.928 km from Batutulis"),
+)
+
+
+@dataclass(frozen=True)
+class Chord:
+    """A reading the tables print straight across `across`, stations it runs
+    through without naming, from `a` to `b` either way round."""
+    a: str
+    b: str
+    across: tuple[str, ...]
+    why: str
+
+    def joins(self, a: str, b: str) -> bool:
+        return {a, b} == {self.a, self.b}
+
+
+CHORDS = (
+    Chord('JAKK', 'TPK', ('KPB',),
+          "the inline pair JAKK-TPK 8,115 is measured from Jakarta Kota to "
+          "Tanjung Priuk through Kampungbandan, which the pair does not name"),
+)
+
+
+@dataclass(frozen=True)
 class Measure:
     """A run measured through the tables.
 
@@ -107,12 +171,14 @@ class Measure:
     parts, each the printed stations routed as one relasi. `unmeasured` are the
     stretches the tables do not measure, at either end or between two pieces;
     `passed_over` the stations the tables know that the run was measured across
-    by a chord, rather than through.
+    by a chord, rather than through, and `chords` the chords themselves, each
+    as the stretch of the run it spans.
     """
     km: float
     pieces: tuple[tuple[str, ...], ...]
     unmeasured: tuple[Stretch, ...]
     passed_over: tuple[str, ...]
+    chords: tuple[Stretch, ...] = ()
 
 
 def graph_from(network: dict) -> nx.Graph:
@@ -181,7 +247,7 @@ def measure_run(graph: nx.Graph, codes: list[str]) -> Measure:
     known = [c for c in codes if c in _known(graph)]
     if len(known) < 2:
         whole = Stretch(codes[0], codes[-1], tuple(codes[1:-1]))
-        return Measure(0.0, (), (whole,), ())
+        return Measure(0.0, (), (whole,), (), ())
     n = len(known)
     gap_cost = n + 1
     # best[j] = (cost, previous i, kind), kind 'step', 'chord' or 'gap'.
@@ -212,7 +278,7 @@ def measure_run(graph: nx.Graph, codes: list[str]) -> Measure:
         j = i
     steps.reverse()
 
-    pieces, unmeasured, passed_over = [[known[0]]], [], []
+    pieces, unmeasured, passed_over, chords = [[known[0]]], [], [], []
     for i, j, kind in steps:
         if kind == 'gap':
             unmeasured.append(_stretch(codes, known[i], known[j]))
@@ -220,6 +286,7 @@ def measure_run(graph: nx.Graph, codes: list[str]) -> Measure:
             continue
         if kind == 'chord':
             passed_over.extend(known[i + 1:j])
+            chords.append(_stretch(codes, known[i], known[j]))
         pieces[-1].append(known[j])
     if codes[0] != known[0]:
         unmeasured.insert(0, _stretch(codes, codes[0], known[0]))
@@ -231,7 +298,7 @@ def measure_run(graph: nx.Graph, codes: list[str]) -> Measure:
         if len(piece) > 1:
             km += route_relasi(graph, piece[0], piece[-1], tuple(piece[1:-1]))[-1][1]
     return Measure(round(km, 3), tuple(tuple(p) for p in pieces if len(p) > 1),
-                   tuple(unmeasured), tuple(passed_over))
+                   tuple(unmeasured), tuple(passed_over), tuple(chords))
 
 
 def _stretch(codes: list[str], a: str, b: str) -> Stretch:
@@ -264,6 +331,7 @@ class RowCheck:
     routed: float
     unmeasured: tuple[tuple[str, Stretch, float], ...]     # (run, stretch, routed km)
     passed_over: tuple[tuple[str, str], ...]                # (run, station)
+    chords: tuple[tuple[str, Stretch, tuple[str, ...]], ...] = ()  # (run, chord, across)
 
     @property
     def km(self) -> float:
@@ -281,7 +349,8 @@ def check_row(graph: nx.Graph, train: dict, runs: dict, trips: dict) -> RowCheck
     keyframe km give an unmeasured stretch's length along the routed track.
     """
     tables = routed = 0.0
-    unmeasured, passed_over = [], []
+    unmeasured, passed_over, chords = [], [], []
+    known = _known(graph)
     for no in train['runs']:
         codes = _codes(runs[no])
         m = measure_run(graph, codes)
@@ -292,8 +361,34 @@ def check_row(graph: nx.Graph, train: dict, runs: dict, trips: dict) -> RowCheck
             routed += km
             unmeasured.append((no, s, km))
         passed_over += [(no, code) for code in m.passed_over]
+        chords += [(no, s, tuple(c for c in s.between if c in known)) for s in m.chords]
     return RowCheck(train['no'], train['service'], train['km'], round(tables, 3),
-                    round(routed, 3), tuple(unmeasured), tuple(passed_over))
+                    round(routed, 3), tuple(unmeasured), tuple(passed_over),
+                    tuple(chords))
+
+
+def hole_problems(checks) -> list[str]:
+    """Every unmeasured stretch that is not one of HOLES, or whose routed km is
+    more than HOLE_SLACK from the km its hole pins, and every chord that is not
+    one of CHORDS, across the stations it names."""
+    problems = []
+    for c in checks:
+        for no, s, km in c.unmeasured:
+            hole = next((h for h in HOLES if h.joins(s.a, s.b)), None)
+            if hole is None:
+                problems.append(f'KA {no}: {s.name} is not measured by the tables, and '
+                                f'is not a hole they are known to have')
+            elif abs(km / hole.km - 1) > HOLE_SLACK:
+                problems.append(f'KA {no}: {s.name} routed {km:.3f} km, '
+                                f'{km / hole.km - 1:+.1%} from the {hole.km:.3f} its '
+                                f'hole pins')
+        for no, s, across in c.chords:
+            chord = next((ch for ch in CHORDS if ch.joins(s.a, s.b)), None)
+            if chord is None or chord.across != across:
+                problems.append(f'KA {no}: measured {s.a} - {s.b} straight across '
+                                f'{", ".join(across)}, which is not a chord the tables '
+                                f'are known to print')
+    return problems
 
 
 def band(off: float, km: float, register: float) -> str:
@@ -436,24 +531,34 @@ def main() -> None:
         failed.append(f'{sum(abs(c.off) > GATE for c in checks)} register rows more '
                       f'than {GATE:.0%} from their km')
 
-    print('\nstretches the tables do not measure, by the routed track:')
+    print(f'\nstretches the tables do not measure, by the routed track, against the '
+          f'km each hole pins (within {HOLE_SLACK:.0%}):')
     names = {row.code: row.name for run in runs for row in run.rows}
     stretches = defaultdict(list)
     for c in checks:
         for no, s, km in c.unmeasured:
-            stretches[(s.name, names[s.a], names[s.b])].append(km)
-    for (name, a, b), kms in sorted(stretches.items()):
+            stretches[(s.name, names[s.a], names[s.b], s.a, s.b)].append(km)
+    for (name, a, b, ca, cb), kms in sorted(stretches.items()):
+        hole = next((h for h in HOLES if h.joins(ca, cb)), None)
+        pin = f'pinned {hole.km:.3f}' if hole else 'NOT A KNOWN HOLE'
         print(f'  {name} ({a} - {b}): {len(kms)} runs, '
-              f'{min(kms):.3f}-{max(kms):.3f} km routed')
+              f'{min(kms):.3f}-{max(kms):.3f} km routed, {pin}')
     if not stretches:
         print('  none')
 
     print('\nstations measured across by a chord the tables print:')
-    chords = Counter(code for c in checks for _, code in c.passed_over)
-    for code, n in sorted(chords.items()):
-        print(f'  {code}: {n} runs')
+    chords = Counter((s.a, s.b, across) for c in checks for _, s, across in c.chords)
+    for (a, b, across), n in sorted(chords.items()):
+        print(f'  {a} - {b} across {", ".join(across)}: {n} runs')
     if not chords:
         print('  none')
+
+    holes = hole_problems(checks)
+    for p in holes[:30]:
+        print(f'  !! {p}')
+    if holes:
+        failed.append(f'{len(holes)} stretches or chords the tables are not known to '
+                      f'leave out')
 
     # --- the segment library against the tables ---
     tables = table_kms(network['corridors'], network['pairs'])
@@ -471,8 +576,9 @@ def main() -> None:
 
     if failed:
         raise SystemExit('\nFAILED: ' + '; '.join(failed))
-    print(f'\nall {len(checks)} register rows within {GATE:.0%}, every printed time '
-          f'in the bundle, every tabled segment within its bounds')
+    print(f'\nall {len(checks)} register rows within {GATE:.0%}, every unmeasured '
+          f'stretch a known hole, every printed time in the bundle, every tabled '
+          f'segment within its bounds')
 
 
 if __name__ == '__main__':
