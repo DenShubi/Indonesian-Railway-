@@ -193,18 +193,23 @@ def triples_of(runs: list[dict]) -> dict[str, set[tuple[str, str]]]:
     return dict(out)
 
 
-def table_spans(corridors) -> dict[str, dict[str, float]]:
+def table_spans(corridors, pairs=()) -> dict[str, dict[str, float]]:
     """Each code -> its consecutive distance-table neighbours -> the km between.
 
-    Where corridors print one pair differently, the largest is kept: the split
-    Brumbung junction puts Alastua - Brumbung at 6.856 km on one corridor and
-    5.976 on another, and both are the track's own reading.
+    The tables' junction pairs, (a, b, km), are neighbours too: without them the
+    airport, Tanjung Priok, Kemayoran's and Bojonggede's links have no table
+    neighbour to be held to. Where corridors print one pair differently, the
+    largest is kept: the split Brumbung junction puts Alastua - Brumbung at
+    6.856 km on one corridor and 5.976 on another, and both are the track's own
+    reading.
     """
     out: dict[str, dict[str, float]] = collections.defaultdict(dict)
-    for corridor in corridors:
-        for (a, ka), (b, kb) in zip(corridor['stations'], corridor['stations'][1:]):
-            km = abs(kb - ka)
-            out[a][b] = out[b][a] = max(out[a].get(b, 0.0), km)
+    spans = [((a, ka), (b, kb)) for corridor in corridors
+             for (a, ka), (b, kb) in zip(corridor['stations'], corridor['stations'][1:])]
+    spans += [((a, 0.0), (b, km)) for a, b, km in pairs]
+    for (a, ka), (b, kb) in spans:
+        km = abs(kb - ka)
+        out[a][b] = out[b][a] = max(out[a].get(b, 0.0), km)
     return dict(out)
 
 
@@ -555,7 +560,8 @@ def misplaced(where: dict, checks: Checks) -> list[tuple[str, str]]:
 
 
 def build(codes: dict[str, str], osm: list[dict], neighbours=None, placed=None,
-          corridors=(), graph=None, regions=(), extra=(), runs=()) -> dict[str, dict]:
+          corridors=(), graph=None, regions=(), extra=(), runs=(),
+          pairs=()) -> dict[str, dict]:
     """A row for every code in `codes` (code -> printed name), or SystemExit.
 
     `placed` holds coordinates already known for codes outside `codes`, which
@@ -575,7 +581,7 @@ def build(codes: dict[str, str], osm: list[dict], neighbours=None, placed=None,
     extra = list(extra)
     runs = list(runs)
     neighbours = neighbours if neighbours is not None else neighbours_of(runs)
-    checks = Checks(neighbours, triples_of(runs), table_spans(corridors))
+    checks = Checks(neighbours, triples_of(runs), table_spans(corridors, pairs))
     known = dict(placed or {})
     report = {'ambiguous': [], 'name': [], 'km': [], 'estimate': []}
     found: dict[str, tuple[float, float, str]] = {}
@@ -667,7 +673,8 @@ def _load(path: pathlib.Path, rebuild: str):
 def main() -> None:
     runs = _load(D / 'gapeka' / 'timetables.json', 'scripts/parse_gapeka.py')['runs']
     osm = _load(D / 'osm' / 'java' / 'stations.csv', 'scripts/fetch_osm.py java')
-    corridors = _load(D / 'gapeka' / 'network.json', 'scripts/parse_gapeka.py')['corridors']
+    network = _load(D / 'gapeka' / 'network.json', 'scripts/parse_gapeka.py')
+    corridors = network['corridors']
     extra = _load(D / 'osm' / 'java' / 'stations_extra.csv', 'scripts/fetch_osm.py java')
     regions = _load(D / 'regions.json', 'git checkout data/regions.json')
     rail = D / 'osm' / 'java' / 'rail.geojson'
@@ -682,7 +689,7 @@ def main() -> None:
     print(f'island graph built in {t1 - t0:.1f} s')
     try:
         rows = build(codes, osm, corridors=corridors, graph=graph, regions=regions,
-                     extra=extra, runs=runs)
+                     extra=extra, runs=runs, pairs=network.get('pairs', ()))
     finally:
         print(f'stations placed in {time.perf_counter() - t1:.1f} s')
 

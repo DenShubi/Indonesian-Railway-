@@ -223,6 +223,19 @@ def test_the_tables_keep_the_largest_km_they_print_for_a_pair():
     assert spans['ATA']['BBG'] == spans['BBG']['ATA'] == 6.856
 
 
+def test_the_tables_junction_pairs_are_table_neighbours_too():
+    # network.json's pairs give the airport its only table neighbour.
+    spans = table_spans([], [['BPR', 'BST', 12.3]])
+    assert spans['BST'] == {'BPR': 12.3} and spans['BPR'] == {'BST': 12.3}
+
+
+def test_a_ref_farther_from_a_junction_pair_than_it_allows_fails():
+    with pytest.raises(SystemExit, match='BST'):
+        build(codes={'BPR': 'Batuceper', 'BST': 'Bandara'},
+              osm=[osm('BPR', 'Batuceper', -6.17, 106.67), osm('BST', 'Bandara', -6.0, 106.67)],
+              pairs=[['BPR', 'BST', 12.3]])
+
+
 def test_a_name_farther_from_a_table_neighbour_than_the_table_allows_is_rejected():
     # 3.3 km in a straight line from A, which the tables put 1 km away by track.
     corridor = {'name': 'A - X', 'stations': [['A', 0.0], ['X', 1.0]]}
