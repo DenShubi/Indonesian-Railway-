@@ -280,12 +280,11 @@ STRAIGHT_GUARD, STRAIGHT_GUARD_KM = 2.0, 2.0
 # for the pair, times SHORT_GUARD, less SHORT_GUARD_KM, is not the line they
 # measure either. The proportional term does the work: at 0.75 and 0.5 km, as
 # this once was, the half kilometre left any pair under 0.67 km with no lower
-# bound at all (Jakarta Gudang - Kampungbandan prints 0.644). Of the 362 trusted
-# routes with a table km, the two tightest are routing points placed short of
-# their station on purpose: Solo Balapan's junction - Solojebres, 1.674 km
-# against 2.141, 54 m above its bound of 1.620, and Surabaya Kota's throat -
-# Segitigamesigit, 1.117 against 1.460, 76 m above 1.041. The next is
-# Angke - Duri, 1.064 against 1.225, 223 m above.
+# bound at all (Jakarta Gudang - Kampungbandan prints 0.644). A segment with a
+# routing point at either end is held to the km its point pins instead (see
+# Point), since several points sit short of their station on purpose. Of the
+# trusted routes the guard does hold, the tightest is Angke - Duri, 1.064 km
+# against 1.225, 223 m above its bound.
 SHORT_GUARD, SHORT_GUARD_KM = 0.85, 0.2
 # The pairs known to be short, both ways round: (km, why). Each is held to the
 # km it routes now, within SHORT_PIN_KM, so a change to its track or its
@@ -333,6 +332,18 @@ TURN_SPAN, TURN_LIMIT = 40.0, 100.0
 # itself never moves: `at` None routes from it, as any other station does.
 # Distances are routed km, before -> after this table replaced one point per
 # station, with the tables' km in brackets.
+#
+# Each point's `km` pins its segments: the km each routes to each neighbour,
+# held within SHORT_PIN_KM as SHORT holds its pairs, both ways round. A segment
+# with a point at either end is held to its pin instead of the short guard.
+# Several points sit short of their station on purpose, towards a neighbour,
+# where the tables measure to the station itself: Solo Balapan's junction is
+# 605 m east, and its segment to Solojebres routes 1.674 km against the tables'
+# 2.141, 54 m above the guard's bound; Surabaya Kota's throat routes 1.117 km to
+# Segitigamesigit against 1.460, 76 m above. A routine re-noding in OSM could
+# cross margins that thin, while a pin fails only on a change worth a look, and
+# fails on one in either direction. A segment at a point with no pin for its
+# neighbour fails the build.
 SNAP_M = 700.0      # metres: no routing point farther than this from its marker
 
 
@@ -340,6 +351,7 @@ class Point(NamedTuple):
     at: tuple[float, float] | None      # None: the station's own marker
     calls: tuple[tuple, ...]            # (before, how, after) patterns
     why: str
+    km: dict[str, float] | None = None  # neighbour's code -> routed km of the segment
 
 
 POINTS: dict[str, dict[str, Point]] = {
@@ -356,7 +368,8 @@ POINTS: dict[str, dict[str, Point]] = {
             (('PWS', '*', 'SK'), ('SK', '*', 'PWS')),
             "the Purwosari - Solojebres main line, 83 m from the marker on the south "
             "pair: SLO-PWS 3.498 -> 2.805 (2.836), SLO-SK 1.674 -> 2.366 (2.141), "
-            "no turn"),
+            "no turn",
+            {'PWS': 2.805, 'SK': 2.366}),
         'platforms': Point(
             None,
             (('*', 'end', None), (None, 'start', '*')),
@@ -366,7 +379,8 @@ POINTS: dict[str, dict[str, Point]] = {
             "triangle, and SLO-PWS 3.498 -> 2.832 (2.836). One point serves both "
             "sides because a set often goes on from one to the other within "
             "minutes: Pandawa 280 arrives from Kadipiro at 07:37 and leaves for "
-            "Purwosari as 279 at 07:45, running straight through, not turning round"),
+            "Purwosari as 279 at 07:45, running straight through, not turning round",
+            {'KDO': 3.535, 'PWS': 2.832}),
         'junction': Point(
             (-7.55638, 110.826969),
             (('KDO', 'pass', 'SK'), ('SK', 'pass', 'KDO'),
@@ -380,7 +394,8 @@ POINTS: dict[str, dict[str, Point]] = {
             "122 degrees, because the crossovers between the pairs are not in it "
             "(fetch_osm.py leaves out yard, siding and spur track, as OSM often tags "
             "a station's). They are drawn through the junction, 0.6 km short of the "
-            "platforms, with no reversal"),
+            "platforms, with no reversal",
+            {'KDO': 3.160, 'SK': 1.674}),
     },
     # Brumbung. The marker is on the Semarang - Gambringan line; the Gundih
     # line leaves it at a junction 607 m north-west, back towards the
@@ -394,13 +409,15 @@ POINTS: dict[str, dict[str, Point]] = {
              ('ATA', 'end', None), (None, 'start', 'ATA')),
             "the Gambringan corridor, through the station: BBG-ATA 6.251 -> 6.870 "
             "(6.856), BBG-TGW 10.094 -> 9.475 (9.427). Bungpriuk Cargo starts and "
-            "ends here from Alastua, at the station"),
+            "ends here from Alastua, at the station",
+            {'ATA': 6.870, 'TGW': 9.475}),
         'gundih': Point(
             (-7.021886, 110.517772),
             (('TGG', '*', '*'), ('*', '*', 'TGG')),
             "the junction where the Gundih line comes in: BBG-TGG 12.237 (11.612), "
             "BBG-ATA 6.251 (5.976), unchanged. Tanggung - Brumbung - Alastua is "
-            "18.488 km against 11.612 + 6.856 = 18.468 through the station"),
+            "18.488 km against 11.612 + 6.856 = 18.468 through the station",
+            {'ATA': 6.251, 'TGG': 12.237}),
     },
     # Cirebon Prujakan. The marker is on the Cirebon - Kroya line; the
     # Semarang - Cirebon line runs beside it, east of it, and parts from it
@@ -412,20 +429,23 @@ POINTS: dict[str, dict[str, Point]] = {
             None,
             (('LWG', '*', '*'), ('*', '*', 'LWG')),
             "the Cirebon - Kroya line: CNP-CN 1.475 -> 1.658 (1.600/1.606), CNP-LWG "
-            "7.741 -> 7.558 (7.534), no turn"),
+            "7.741 -> 7.558 (7.534), no turn",
+            {'CN': 1.658, 'LWG': 7.558}),
         'semarang': Point(
             (-6.718846, 108.558429),
             (('WDW', '*', '*'), ('*', '*', 'WDW')),
             "a node of the Semarang - Cirebon way (826027796), 64 m from the marker: "
             "CNP-CN 1.475 -> 1.591 (1.600/1.606), CNP-WDW 10.759 -> 10.603 (10.615), "
-            "a 0-degree joint"),
+            "a 0-degree joint",
+            {'CN': 1.591, 'WDW': 10.603}),
     },
     # Gundih, 226 m south. Goprak - Gundih - Karangsono is 16.115 km against
     # 15.961; doubling back it was 16.567.
     'GD': {
         'main': Point(
             (-7.220651, 110.900431), (('*', '*', '*'),),
-            "GD-KSO 10.032 (9.688), GD-GPK 6.083 (6.273), GD-GBN 10.200 (9.915)"),
+            "GD-KSO 10.032 (9.688), GD-GPK 6.083 (6.273), GD-GBN 10.200 (9.915)",
+            {'GBN': 10.200, 'GPK': 6.083, 'KSO': 10.032}),
     },
     # Kasugihan. The tables print Maos - Kasugihan both ways: 1.723 on the main
     # line, 1.966 on the Cilacap branch.
@@ -434,12 +454,14 @@ POINTS: dict[str, dict[str, Point]] = {
             (-7.617846, 109.123784),
             (('LBG', '*', '*'), ('*', '*', 'LBG')),
             "the main line, 236 m east: KH-MA 1.729 (1.723), KH-LBG 5.161 (5.196), "
-            "unchanged. From the marker, Lebeng runs doubled back, 180 degrees"),
+            "unchanged. From the marker, Lebeng runs doubled back, 180 degrees",
+            {'LBG': 5.161, 'MA': 1.729}),
         'cilacap': Point(
             None,
             (('KKD', '*', '*'), ('*', '*', 'KKD')),
             "the Cilacap branch, at the marker: KH-MA 1.729 -> 1.988 (1.966), "
-            "KH-KKD 7.845 -> 7.586 (7.384)"),
+            "KH-KKD 7.845 -> 7.586 (7.384)",
+            {'KKD': 7.586, 'MA': 1.988}),
     },
     # Rajawali, 144 m south-south-east. The tables do not print it; 22 runs pass
     # it untimed between Ancol and Kemayoran, which they cannot do turning
@@ -448,7 +470,8 @@ POINTS: dict[str, dict[str, Point]] = {
         'main': Point(
             (-6.146325, 106.837196), (('*', '*', '*'),),
             "RJW-AC 2.255, RJW-KMO 1.785, RJW-KPB 1.992; the nearest node with no "
-            "turn left"),
+            "turn left",
+            {'AC': 2.255, 'KMO': 1.785, 'KPB': 1.992}),
     },
     # Surabaya Kota. Its marker is at the buffer stops of a terminus; the line
     # from Gubeng and Sidotopo to Pasarturi passes its throat, 556 m east.
@@ -457,7 +480,8 @@ POINTS: dict[str, dict[str, Point]] = {
             None,
             (('SGU', 'end', None), (None, 'start', 'SGU')),
             "the 36 runs that start or end here run in to the platforms: SB-SGU "
-            "2.852 -> 3.411 (3.176)"),
+            "2.852 -> 3.411 (3.176)",
+            {'SGU': 3.411}),
         'throat': Point(
             (-7.243411, 112.747191),
             (('*', 'pass', '*'),),
@@ -465,7 +489,8 @@ POINTS: dict[str, dict[str, Point]] = {
             "with arrival equal to departure - stay on the through line, OSM's "
             "'Shortcut Surabaya Gubeng-Surabaya Pasarturi', which bypasses the "
             "terminus, so they do not reverse: SB-STM 1.117 (1.460), SB-SGU 2.852 "
-            "(3.176), SB-SDT 2.030 (2.046), unchanged"),
+            "(3.176), SB-SDT 2.030 (2.046), unchanged",
+            {'SDT': 2.030, 'SGU': 2.852, 'STM': 1.117}),
     },
 }
 
@@ -615,7 +640,19 @@ def nearest_table_km(km: float, kms: list[float]) -> float:
     return min(kms, key=lambda t: abs(t - km))
 
 
-def route_segment_reporting(g, where, a, b, kms=None):
+def point_pins(a: str, b: str, points=None) -> list[tuple[str, float | None]]:
+    """(end, km) for each end of segment a>b that is a routing point: the km
+    the point pins for the other end's station, or None if it pins none."""
+    points = POINTS if points is None else points
+    out = []
+    for end, other in ((a, b), (b, a)):
+        if '@' in end:
+            code, name = end.split('@')
+            out.append((end, (points[code][name].km or {}).get(station(other))))
+    return out
+
+
+def route_segment_reporting(g, where, a, b, kms=None, points=None):
     """(the track from station a to b, None) or, failing, (a straight line, why).
 
     `where` holds each routing end's (lat, lon), snapped here to its nearest
@@ -625,8 +662,11 @@ def route_segment_reporting(g, where, a, b, kms=None):
     its snapped ends, so the caller can name it: it is never drawn silently.
     A route far shorter than the tables' km, and not named in SHORT, keeps its
     track but is printed and given a why too, as is a pair SHORT names that
-    routes more than SHORT_PIN_KM from the km it allows. `kms` is what the distance
-    tables print for the pair, if anything.
+    routes more than SHORT_PIN_KM from the km it allows. A segment with a
+    routing point at either end is held instead to the km the point pins
+    (point_pins()), within SHORT_PIN_KM, and fails if the point pins none.
+    `kms` is what the distance tables print for the pair, if anything;
+    `points` is POINTS, or a stand-in for a test.
     """
     key = segment_key(a, b)
     na, nb = nearest_node(g, where[a]), nearest_node(g, where[b])
@@ -653,6 +693,20 @@ def route_segment_reporting(g, where, a, b, kms=None):
                f'across a {gap / 1000:.2f} km gap')
         print(f'  !! {key}: {why}; drawn straight')
         return [na, nb], why
+    pins = point_pins(a, b, points)
+    for end, km in pins:
+        if km is None:
+            why = (f'{end} has no km pinned for {station(b if end == a else a)}: route it, '
+                   f'and give the point its km')
+            print(f'  !! {key}: {why}')
+            return path, why
+        if abs(length / 1000 - km) > SHORT_PIN_KM:
+            why = (f'pinned at {km:.3f} km by {end}, its track now runs '
+                   f'{length / 1000:.3f} km: look again')
+            print(f'  !! {key}: {why}')
+            return path, why
+    if pins:
+        return path, None
     allowed = SHORT.get(frozenset((station(a), station(b))))
     if allowed:
         if abs(length / 1000 - allowed[0]) > SHORT_PIN_KM:
@@ -720,11 +774,12 @@ def _both(key, library):
     return f'{key} and {back}' if back in library else key
 
 
-def route_library(g, ends, library, tables):
+def route_library(g, ends, library, tables, points=None):
     """Route and simplify every segment of `library` (key -> (a, b)).
 
     `ends` holds each routing end's (lat, lon) and `tables` the km the tables
-    print between two station codes. Returns (full, lines, once, failed): each
+    print between two station codes, and `points` is POINTS, or a stand-in
+    for a test. Returns (full, lines, once, failed): each
     key's routed track and its simplified line, the keys actually routed, and
     (keys, why) for each that failed its guard. A pair's reverse is the routed track reversed, never
     routed again, so the two directions cannot disagree.
@@ -738,7 +793,7 @@ def route_library(g, ends, library, tables):
             continue
         once.append(key)
         path, why = route_segment_reporting(g, ends, a, b,
-                                            tables.get((station(a), station(b))))
+                                            tables.get((station(a), station(b))), points)
         if why:
             failed.append((_both(key, library), why))
         full[key] = path

@@ -638,21 +638,77 @@ def test_a_pair_s_reverse_is_its_track_reversed_and_routed_once():
     assert full['A>B'][0] == track[0]
 
 
+def pinned(km):
+    """Station A with one routing point, west, pinning its segment to B at `km`."""
+    return {'A': {'west': Point(None, (('*', '*', '*'),), '', km)}}
+
+
 def test_the_library_holds_each_segment_to_the_km_its_stations_print():
     # A 10 km route across a 5 km gap is inside the straight-line guard's 12 km
     # but not the tables' 5 km times 1.5 plus 1: only the table km catches it,
-    # looked up by station, whatever routing point each end names.
+    # looked up by station, whatever routing point each end names - a pin
+    # does not excuse a detour.
     g, where = u_route(5.0, 10.0)
     where = {'A@west': where['A'], 'B': where['B']}
     lib = build_segments([['A@west', 'B']])
-    assert route_library(g, where, lib, {})[3] == []
-    (keys, why), = route_library(g, where, lib, {('A', 'B'): [5.0]})[3]
+    assert route_library(g, where, lib, {}, pinned({'B': 10.0}))[3] == []
+    (keys, why), = route_library(g, where, lib, {('A', 'B'): [5.0]}, pinned({'B': 10.0}))[3]
     assert keys == 'A@west>B' and "tables' 5.000" in why
     # From below too: 8.2 km is short against 10, and only the tables say so.
     g, where = u_route(3.5, 8.2)                            # 9 km straight-line bound
+    where = {'A': where['A'], 'B': where['B']}
+    bare = build_segments([['A', 'B']])
+    assert route_library(g, where, bare, {})[3] == []
+    assert 'only 8.2' in route_library(g, where, bare, {('A', 'B'): [10.0]})[3][0][1]
+
+
+def test_a_routing_point_s_segment_is_held_to_its_pin_not_the_short_guard():
+    # Solo Balapan's junction sits 605 m towards Solojebres, and its segment
+    # routes 1.674 km against the tables' 2.141, 54 m above the short guard:
+    # the pin holds it, both ways, and the guard does not.
+    g, where = u_route(3.5, 8.2)
     where = {'A@west': where['A'], 'B': where['B']}
-    assert route_library(g, where, lib, {})[3] == []
-    assert 'only 8.2' in route_library(g, where, lib, {('A', 'B'): [10.0]})[3][0][1]
+    lib = build_segments([['A@west', 'B'], ['B', 'A@west']])
+    tables = {('A', 'B'): [10.0], ('B', 'A'): [10.0]}
+    assert route_library(g, where, lib, tables, pinned({'B': 8.2}))[3] == []
+
+
+@pytest.mark.parametrize('off, kept', [(-0.19, True), (0.19, True), (-0.21, False),
+                                       (0.21, False)])
+def test_a_routing_point_s_segment_fails_beyond_its_pin(off, kept, capsys):
+    g, where = u_route(3.5, 8.2)
+    where = {'A@west': where['A'], 'B': where['B']}
+    km = length_m(route_between(g, where['A@west'], where['B'])) / 1000
+    for a, b in [('A@west', 'B'), ('B', 'A@west')]:
+        _, why = route_segment_reporting(g, where, a, b, points=pinned({'B': km + off}))
+        assert (why is None) == kept, (a, b)
+        if not kept:
+            assert 'pinned at' in why and 'A@west' in why
+
+
+def test_a_routing_point_with_no_pin_for_its_neighbour_fails(capsys):
+    g, where = u_route(3.5, 8.2)
+    where = {'A@west': where['A'], 'B': where['B']}
+    for points in (pinned({'C': 8.2}), pinned(None)):
+        _, why = route_segment_reporting(g, where, 'A@west', 'B', points=points)
+        assert 'no km pinned for B' in why
+    assert 'A@west>B' in capsys.readouterr().out
+
+
+def test_every_routing_point_segment_routes_to_its_pin_and_every_pin_is_used(outputs):
+    _, _, lines = outputs
+    used = set()
+    for key, pts in lines.items():
+        a, b = key.split('>')
+        for end, other in ((a, b), (b, a)):
+            if '@' not in end:
+                continue
+            code, name = end.split('@')
+            pin = POINTS[code][name].km[station(other)]
+            assert abs(pts[-1][3] - pin) <= SHORT_PIN_KM, (key, pts[-1][3], pin)
+            used.add((code, name, station(other)))
+    assert used == {(code, name, n) for code, named in POINTS.items()
+                    for name, p in named.items() for n in p.km}
 
 
 def test_keys_that_do_not_give_back_a_run_s_stations_fail():
