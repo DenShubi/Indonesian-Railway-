@@ -270,29 +270,41 @@ def rdp(pts, eps, lat0, pinned):
 # see a detour, since the detour is the shortest path: it took this guard to
 # catch Cipunegara-Pegadenbaru routed 653 km against the tables' 7.29. On the
 # committed caches the worst a trusted route comes to is 1.24 times its table
-# km (Jakarta Kota - Kampungbandan) and 0.66 km over it (Brumbung - Tegowanu);
+# km (Jakarta Kota - Kampungbandan) and 0.63 km over it (Brumbung's Gundih
+# junction - Tanggung);
 # where the tables are silent, 1.57 times its straight line and 1.92 km over
 # it, on the Padalarang mountain line between Cikadongdong and Cisomang.
 TABLE_GUARD, TABLE_GUARD_KM = 0.5, 1.0
 STRAIGHT_GUARD, STRAIGHT_GUARD_KM = 2.0, 2.0
 # The guard's other side: a route shorter than the smallest km the tables print
 # for the pair, times SHORT_GUARD, less SHORT_GUARD_KM, is not the line they
-# measure either. SHORT names the pairs known to be short, with why; the guard
-# applies both ways round. The shortest trusted route comes to 0.76 of its table
-# km (Surabaya Kota - Segitigamesigit, 1.117 against 1.460).
-SHORT_GUARD, SHORT_GUARD_KM = 0.75, 0.5
+# measure either. The proportional term does the work: at 0.75 and 0.5 km, as
+# this once was, the half kilometre left any pair under 0.67 km with no lower
+# bound at all (Jakarta Gudang - Kampungbandan prints 0.644). Of the 362 trusted
+# routes with a table km, the two tightest are routing points placed short of
+# their station on purpose: Solo Balapan's junction - Solojebres, 1.674 km
+# against 2.141, 54 m above its bound of 1.620, and Surabaya Kota's throat -
+# Segitigamesigit, 1.117 against 1.460, 76 m above 1.041. The next is
+# Angke - Duri, 1.064 against 1.225, 223 m above.
+SHORT_GUARD, SHORT_GUARD_KM = 0.85, 0.2
+# The pairs known to be short, both ways round: (km, why). Each is held to the
+# km it routes now, within SHORT_PIN_KM, so a change to its track or its
+# stations fails the build rather than pass under the allowance unseen.
+SHORT_PIN_KM = 0.2
 SHORT = {
-    frozenset(('SDT', 'SBE')):
+    frozenset(('SDT', 'SBE')): (
+        2.366,
         "unexplained: 2.366 km against 5.740. Sidotopo agrees with the tables from "
         "Gubeng to 48 m; Benteng's point is a station node and a station building "
         "within 20 m; and the cache has a continuous 'Jalur Kereta Api Surabaya "
         "Gubeng-Benteng' to within 13 m of it. More track could only shorten the "
         "route, so missing spurs cannot explain it. Trains take 10-11 minutes, "
-        "which fits the tables' km better than the route's",
-    frozenset(('GM', 'KRL')):
+        "which fits the tables' km better than the route's"),
+    frozenset(('GM', 'KRL')): (
+        1.467,
         "missing track: Karangtalun is 1,358 m from any track in the cache, so the "
         "segment ends at the nearest node on the Cilacap branch, 1.467 km from "
-        "Gumilir against the tables' 3.407",
+        "Gumilir against the tables' 3.407"),
 }
 # Reported, not failed: a segment this far, relatively, from its table km.
 TABLE_SLACK = 0.25
@@ -613,7 +625,8 @@ def route_segment_reporting(g, where, a, b, kms=None):
     bound, is printed by key with its gap and given the straight line between
     its snapped ends, so the caller can name it: it is never drawn silently.
     A route far shorter than the tables' km, and not named in SHORT, keeps its
-    track but is printed and given a why too. `kms` is what the distance
+    track but is printed and given a why too, as is a pair SHORT names that
+    routes more than SHORT_PIN_KM from the km it allows. `kms` is what the distance
     tables print for the pair, if anything.
     """
     key = segment_key(a, b)
@@ -641,8 +654,15 @@ def route_segment_reporting(g, where, a, b, kms=None):
                f'across a {gap / 1000:.2f} km gap')
         print(f'  !! {key}: {why}; drawn straight')
         return [na, nb], why
-    short = kms and length < (min(kms) * SHORT_GUARD - SHORT_GUARD_KM) * 1000
-    if short and frozenset((station(a), station(b))) not in SHORT:
+    allowed = SHORT.get(frozenset((station(a), station(b))))
+    if allowed:
+        if abs(length / 1000 - allowed[0]) > SHORT_PIN_KM:
+            why = (f'allowed short at {allowed[0]:.3f} km, its track now runs '
+                   f'{length / 1000:.3f} km: look again')
+            print(f'  !! {key}: {why}')
+            return path, why
+        return path, None
+    if kms and length < (min(kms) * SHORT_GUARD - SHORT_GUARD_KM) * 1000:
         why = f'its track runs only {length / 1000:.3f} km against {against}'
         print(f'  !! {key}: {why}')
         return path, why
@@ -822,7 +842,7 @@ def main() -> None:
             print(f'  {_both(key, library)}: routed {km:.3f} km, tables {table:.3f} km '
                   f'({km / table - 1:+.0%}); {users[key]} runs')
         if frozenset(pair) in SHORT:
-            print(f'      allowed short: {SHORT[frozenset(pair)]}')
+            print(f'      allowed short: {SHORT[frozenset(pair)][1]}')
     if not off:
         print('  none')
     print(f'  ({tabled} of {len(once)} track segments have a table km)')

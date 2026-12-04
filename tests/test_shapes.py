@@ -20,7 +20,8 @@ from scripts.build_shapes import (MAXJUMP, build_graph, build_segments, check_ke
                                   rdp_tolerance, route_between, route_segment_reporting,
                                   routing_point, run_ends, run_segments, segment_key,
                                   station, table_kms, sharp_turns, joint_turn, Point,
-                                  reversal_kept,
+                                  reversal_kept, SHORT_GUARD, SHORT_GUARD_KM,
+                                  SHORT_PIN_KM,
                                   POINTS, REVERSALS, SHORT, SNAP_M)
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -512,7 +513,22 @@ def test_the_two_known_short_segments_are_allowed_both_ways():
     where = {'SDT': (0.0, 0.0), 'SBE': (0.0, 0.0213)}
     for a, b in [('SDT', 'SBE'), ('SBE', 'SDT')]:
         assert route_segment_reporting(g, where, a, b, kms=[5.74])[1] is None
-    assert set(SHORT) == {frozenset(('SDT', 'SBE')), frozenset(('GM', 'KRL'))}
+    assert {k: v[0] for k, v in SHORT.items()} == {
+        frozenset(('SDT', 'SBE')): 2.366, frozenset(('GM', 'KRL')): 1.467}
+    assert SHORT_PIN_KM == 0.2
+
+
+@pytest.mark.parametrize('pair, km', [(('SDT', 'SBE'), 2.366), (('KRL', 'GM'), 1.467)])
+@pytest.mark.parametrize('off, kept', [(-0.19, True), (0.19, True), (-0.21, False),
+                                       (0.21, False)])
+def test_an_allowed_short_segment_is_held_to_its_km(pair, km, off, kept):
+    # Allowed, but only at the km it routes now: Sidotopo - Benteng fixed to
+    # 5.7 km, or grown a kilometre shorter, is for a person to see.
+    a, b = pair
+    g, where = u_route(0.5, km + off)
+    where = {a: where['A'], b: where['B']}
+    route, why = route_segment_reporting(g, where, a, b, kms=[5.74 if 'SDT' in pair else 3.407])
+    assert (why is None) == kept, why
 
 
 def u_route(gap_km, length_km):
@@ -546,8 +562,8 @@ def test_with_no_table_the_guard_allows_twice_the_straight_line_and_two_km(lengt
 
 
 def test_a_route_well_under_the_tables_but_inside_the_bound_is_kept():
-    # The lower bound for 10 km is 10 * 0.75 - 0.5 = 7 km.
-    for length, kept in [(7.2, True), (6.8, False)]:
+    # The lower bound for 10 km is 10 * 0.85 - 0.2 = 8.3 km.
+    for length, kept in [(8.4, True), (8.2, False)]:
         g, where = u_route(1.0, length)
         assert (route_segment_reporting(g, where, 'A', 'B', kms=[10.0])[1] is None) == kept
 
@@ -619,9 +635,18 @@ def table_km_of(runs_path=ROOT / 'data' / 'gapeka' / 'network.json'):
     return table_kms(network['corridors'], network['pairs'])
 
 
+def test_the_short_guard_bounds_even_the_shortest_tabled_pair():
+    # Jakarta Gudang - Kampungbandan prints 0.644 km; 0.75 and 0.5 km left it
+    # no lower bound at all.
+    assert (SHORT_GUARD, SHORT_GUARD_KM) == (0.85, 0.2)
+    assert 0.644 * SHORT_GUARD - SHORT_GUARD_KM > 0.3
+
+
 def test_every_committed_segment_is_close_to_its_table_km(outputs):
-    # Tighter than the guard: the worst trusted segment is 1.24 times its table
-    # km and 0.66 km over it, and the shortest 0.76 times.
+    # Tighter than the guard above: the worst trusted segment is 1.24 times its
+    # table km and 0.63 km over it. Below, the guard itself, which the two
+    # routing points placed short of Solo Balapan and Surabaya Kota clear by
+    # 54 and 76 m.
     _, _, lines = outputs
     tables = table_km_of()
     for key, pts in lines.items():
@@ -630,4 +655,4 @@ def test_every_committed_segment_is_close_to_its_table_km(outputs):
         if not kms or frozenset((a, b)) in SHORT:
             continue
         km = pts[-1][3]
-        assert min(kms) * 0.75 - 0.5 <= km <= max(kms) * 1.3 + 0.6, (key, km, kms)
+        assert min(kms) * 0.85 - 0.2 <= km <= max(kms) * 1.3 + 0.6, (key, km, kms)
