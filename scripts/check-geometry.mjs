@@ -1,24 +1,51 @@
 /**
  * Sanity check on the animation bundle, run with: npm run verify:geometry
  *
- * Fails on structural problems that would break the animation:
- *   - unknown stop or shape references
- *   - distance along the shape going backwards within a trip
- *   - times going backwards, or departure before arrival
+ * The bundle stores each piece of track once, as a segment {c, d} keyed "A>B",
+ * and each trip as the keys of its segments (g) and one keyframe per printed
+ * row (k: [arr, dep, km, code, flags]). A trip's line is its segments laid end
+ * to end. This fails on anything that would break the animation:
+ *   - a segment whose coordinates and distances disagree: d not starting at 0,
+ *     going backwards, of a different length from c, or not the length of c
+ *   - a trip naming a route, stop or segment the bundle does not hold, or a
+ *     segment no trip uses
+ *   - a trip whose segments do not meet end to end, or that has not one
+ *     segment between each two keyframes
+ *   - keyframe km going backwards, or outside the trip's assembled length, or
+ *     not where its segments join
+ *   - times going backwards, or a departure before its arrival
  *
- * Reports (without failing) how far each raw station coordinate sits from the
- * routed track. Anything over a few hundred metres means the shape does not
- * really serve that station, or its coordinate is wrong.
+ * Reports (without failing) how far each station's marker sits from the point
+ * its trains are drawn at. A routing point (build_shapes.POINTS) can sit up to
+ * 0.7 km from its marker on purpose, and a station whose track OSM lacks
+ * (Karangtalun) further; anything else over a few hundred metres means the
+ * station's coordinate or its track is wrong.
  */
 import { readFile } from 'node:fs/promises';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const bundle = JSON.parse(await readFile(resolve(root, 'data/bundle.json'), 'utf8'));
+// A path on the command line checks that bundle instead, so a broken copy can
+// be held to the same rules.
+const path = process.argv[2] ?? resolve(root, 'data/bundle.json');
+const bundle = JSON.parse(await readFile(path, 'utf8'));
 
-function pointAtDist(shape, km) {
-  const { c, d } = shape;
+// Keyframe km are the segments' lengths summed joint by joint and rounded to
+// the metre at each, as make_bundle.py sums them. Allow half a metre for
+// rounding a tie the other way.
+const round3 = (x) => Math.round(x * 1000) / 1000;
+const SLACK_KM = 0.0005 + 1e-9;
+
+function haversineKm(a, b) {
+  const p = Math.PI / 180;
+  const h =
+    Math.sin(((b[1] - a[1]) * p) / 2) ** 2 +
+    Math.cos(a[1] * p) * Math.cos(b[1] * p) * Math.sin(((b[0] - a[0]) * p) / 2) ** 2;
+  return 2 * 6371.0088 * Math.asin(Math.sqrt(h));
+}
+
+function pointAtDist({ c, d }, km) {
   const last = d.length - 1;
   if (km <= d[0]) return c[0];
   if (km >= d[last]) return c[last];
@@ -34,52 +61,90 @@ function pointAtDist(shape, km) {
   return [c[lo][0] + (c[hi][0] - c[lo][0]) * f, c[lo][1] + (c[hi][1] - c[lo][1]) * f];
 }
 
-function haversine(a, b) {
-  const p = Math.PI / 180;
-  const h =
-    Math.sin(((b[1] - a[1]) * p) / 2) ** 2 +
-    Math.cos(a[1] * p) * Math.cos(b[1] * p) * Math.sin(((b[0] - a[0]) * p) / 2) ** 2;
-  return 2 * 6371000 * Math.asin(Math.sqrt(h));
+const errors = [];
+
+// --- the segment library ---
+for (const [key, seg] of Object.entries(bundle.segments)) {
+  const { c, d } = seg;
+  if (!Array.isArray(c) || !Array.isArray(d) || c.length < 2 || c.length !== d.length) {
+    errors.push(`segment ${key}: ${c?.length} points against ${d?.length} distances`);
+    continue;
+  }
+  if (d[0] !== 0) errors.push(`segment ${key}: starts at ${d[0]} km, not 0`);
+  let length = 0;
+  for (let i = 1; i < c.length; i += 1) {
+    if (d[i] < d[i - 1]) errors.push(`segment ${key}: d goes backwards at point ${i}`);
+    length += haversineKm(c[i - 1], c[i]);
+  }
+  // Coordinates are rounded to 1e-5 degrees, about a metre a point.
+  if (Math.abs(length - d[d.length - 1]) > 0.01 + 0.001 * length) {
+    errors.push(`segment ${key}: d says ${d[d.length - 1]} km, its points ${length.toFixed(3)}`);
+  }
 }
 
-const errors = [];
-/** stop code -> smallest observed distance from its coordinate to the track */
+// --- the trips ---
+const used = new Set();
+/** stop code -> smallest distance from its marker to where a train is drawn there */
 const offsets = new Map();
 let keyframes = 0;
 
 for (const trip of bundle.trips) {
-  const shape = bundle.shapes[trip.s];
-  if (!shape) {
-    errors.push(`${trip.id}: unknown shape ${trip.s}`);
+  const id = `KA ${trip.n}`;
+  if (!bundle.routes[trip.r]) errors.push(`${id}: unknown route ${trip.r}`);
+  const segs = trip.g.map((key) => bundle.segments[key]);
+  const missing = trip.g.filter((key, i) => !segs[i]);
+  if (missing.length) {
+    errors.push(`${id}: unknown segments ${missing.join(', ')}`);
     continue;
   }
-  if (!bundle.routes[trip.r]) errors.push(`${trip.id}: unknown route ${trip.r}`);
+  trip.g.forEach((key) => used.add(key));
+  if (trip.g.length !== trip.k.length - 1) {
+    errors.push(`${id}: ${trip.g.length} segments between ${trip.k.length} keyframes`);
+    continue;
+  }
+
+  // Joints: where each keyframe sits on the assembled line.
+  const joints = [0];
+  for (let i = 0; i < segs.length; i += 1) {
+    if (i > 0) {
+      const [x0, y0] = segs[i - 1].c[segs[i - 1].c.length - 1];
+      const [x1, y1] = segs[i].c[0];
+      if (x0 !== x1 || y0 !== y1) errors.push(`${id}: ${trip.g[i - 1]} and ${trip.g[i]} do not meet`);
+    }
+    joints.push(round3(joints[i] + segs[i].d[segs[i].d.length - 1]));
+  }
+  const length = joints[joints.length - 1];
 
   let prevDist = -Infinity;
   let prevTime = -Infinity;
-
-  for (const [arrival, departure, distance, code] of trip.k) {
+  trip.k.forEach(([arrival, departure, km, code], i) => {
     keyframes += 1;
     const stop = bundle.stops[code];
-    if (!stop) {
-      errors.push(`${trip.id}: unknown stop ${code}`);
-      continue;
+    if (!stop) errors.push(`${id}: unknown stop ${code}`);
+    if (km < prevDist) errors.push(`${id} @ ${code}: km goes backwards (${km} < ${prevDist})`);
+    if (km < 0 || km > length + SLACK_KM) {
+      errors.push(`${id} @ ${code}: km ${km} outside its line's 0-${length.toFixed(3)}`);
     }
-    if (distance < prevDist - 1e-6) {
-      errors.push(`${trip.id} @ ${code}: distance goes backwards (${distance} < ${prevDist})`);
+    if (Math.abs(km - joints[i]) > SLACK_KM) {
+      errors.push(`${id} @ ${code}: km ${km}, but its segments join at ${joints[i].toFixed(3)}`);
     }
-    if (arrival < prevTime) {
-      errors.push(`${trip.id} @ ${code}: arrival ${arrival} precedes previous departure ${prevTime}`);
-    }
-    if (departure < arrival) errors.push(`${trip.id} @ ${code}: departure precedes arrival`);
-    prevDist = distance;
+    if (arrival < prevTime) errors.push(`${id} @ ${code}: arrives ${arrival}, before ${prevTime}`);
+    if (departure < arrival) errors.push(`${id} @ ${code}: departs before it arrives`);
+    prevDist = km;
     prevTime = departure;
 
-    const off = haversine(pointAtDist(shape, distance), [stop.x, stop.y]);
-    const seen = offsets.get(code);
-    if (seen === undefined || off < seen) offsets.set(code, off);
-  }
+    if (stop) {
+      // The keyframe's point: the start of its segment out, or the end of the last.
+      const at = i < segs.length ? segs[i].c[0] : pointAtDist(segs[i - 1], Infinity);
+      const off = haversineKm(at, [stop.x, stop.y]) * 1000;
+      const seen = offsets.get(code);
+      if (seen === undefined || off < seen) offsets.set(code, off);
+    }
+  });
 }
+
+const unused = Object.keys(bundle.segments).filter((key) => !used.has(key));
+if (unused.length) errors.push(`segments no trip uses: ${unused.join(', ')}`);
 
 const bands = { '<100 m': 0, '100-300 m': 0, '300 m-1 km': 0, '>1 km': 0 };
 for (const off of offsets.values()) {
@@ -89,8 +154,11 @@ for (const off of offsets.values()) {
   else bands['>1 km'] += 1;
 }
 
-console.log(`${bundle.trips.length} trips, ${keyframes} keyframes, ${offsets.size} stations called at`);
-console.log('\nraw station coordinate vs routed track:');
+console.log(
+  `${bundle.trips.length} trips, ${keyframes} keyframes, ` +
+    `${Object.keys(bundle.segments).length} segments, ${offsets.size} stations`,
+);
+console.log('\nstation marker vs where its trains are drawn (the nearest of its calls):');
 for (const [band, n] of Object.entries(bands)) console.log(`  ${band.padEnd(12)} ${n}`);
 
 const worst = [...offsets.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8);
@@ -104,4 +172,7 @@ if (errors.length) {
   for (const line of errors.slice(0, 30)) console.error(`  - ${line}`);
   process.exit(1);
 }
-console.log('\nstructure OK: references resolve, distances and times are monotonic');
+console.log(
+  '\nstructure OK: segments measure their points, references resolve, ' +
+    'trips meet end to end, km and times are monotonic',
+);
