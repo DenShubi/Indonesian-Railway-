@@ -25,8 +25,12 @@ fails, writing nothing: a straight line is a hole in OSM or a station in the
 wrong place, and which one is for a person to decide. The build also prints,
 without failing, what needs a look before a segment is trusted: every station
 farther than FAR_M from any track, every segment that crosses a bridged hole,
-every segment more than TABLE_SLACK from the distance tables' km, and every
-station a run passes through whose segments run into it and back out.
+and every segment more than TABLE_SLACK from the distance tables' km.
+
+A train turning round fails the build too: any turn over TURN_LIMIT degrees
+inside a segment, or where a run's segments meet, bar the reversals REVERSALS
+names. A station whose OSM point would make its trains double back is routed
+from the point SNAP gives it instead, its marker left where OSM has it.
 
 Usage:  python scripts/build_shapes.py
 """
@@ -243,6 +247,87 @@ TABLE_SLACK = 0.25
 FAR_M = 300.0
 PASSES = ('pass', 'untimed_pass')
 
+# A heading change over TURN_LIMIT degrees within TURN_SPAN metres either side
+# of a point is a train turning round. No curve on a running line is that tight,
+# so inside a segment, or where a run's two segments meet at a station, it fails
+# the build unless REVERSALS names it.
+TURN_SPAN, TURN_LIMIT = 40.0, 100.0
+
+# Routing points for stations whose OSM point snaps onto a line their trains do
+# not take: a terminal road, the far side of a junction, or the inside of a wye.
+# Snapped to the nearest track there, segments double back, a 175-degree turn
+# inside Brumbung - Tanggung, and a run that only starts at Brumbung is drawn
+# 619 m the wrong way first. Each point is the graph node within SNAP_M of the
+# station's OSM point whose segments best fit the distance tables with no turn
+# over TURN_LIMIT left in them, nor at a station a run passes. The station's own
+# marker stays where OSM has it, in stations.csv; only the routing end moves.
+# Distances are routed km, before -> after, against the tables' km.
+SNAP_M = 700.0
+SNAP = {
+    # Brumbung, 607 m north-west, to the junction where the Gundih line comes
+    # in. The station point is on the Semarang - Gambringan line, so Gundih
+    # trains ran past the junction and back: BBG-TGG 12.856 -> 12.237 (11.612).
+    # Through the junction, Tanggung - Brumbung - Alastua is 18.488 km against
+    # the tables' 11.612 + 6.856 = 18.468; doubling back it was 19.726.
+    # BBG-ATA 6.870 -> 6.251 (5.976 by the chord, 6.856 through the station),
+    # BBG-TGW 9.475 -> 10.094 (9.427): the station's own trains lose 0.6 km
+    # on one side what they gain on the other.
+    'BBG': (-7.021886, 110.517772),
+    # Cirebon Prujakan, 185 m north-north-west, onto the line Cirebon - Waruduwur
+    # trains run: CNP-WDW 10.940 -> 10.759 (10.615), CNP-CN 1.658 -> 1.475
+    # (1.600/1.606), CNP-LWG 7.558 -> 7.741 (7.534). Cirebon - Prujakan -
+    # Waruduwur is 12.234 km against 12.215; doubling back it was 12.598.
+    'CNP': (-6.717859, 108.557884),
+    # Gundih, 226 m south: GD-KSO 10.258 -> 10.032 (9.688), GD-GPK 6.309 ->
+    # 6.083 (6.273), GD-GBN 9.974 -> 10.200 (9.915). Goprak - Gundih -
+    # Karangsono is 16.115 km against 15.961; doubling back it was 16.567.
+    'GD': (-7.220651, 110.900431),
+    # Kasugihan, 236 m east: KH-LBG 5.421 -> 5.161 (5.196), KH-MA 1.988 ->
+    # 1.729 (1.723/1.966), KH-KKD 7.586 -> 7.845 (7.384). Maos - Kasugihan -
+    # Lebeng is 6.890 km against 6.919; doubling back it was 7.409.
+    'KH': (-7.617846, 109.123784),
+    # Rajawali, 144 m south-south-east. The tables do not print it; 22 runs pass
+    # it untimed between Ancol and Kemayoran, which they cannot do turning
+    # round, as they did 151 m in and out: RJW-AC 2.408 -> 2.255, RJW-KMO
+    # 1.936 -> 1.785, RJW-KPB 1.840 -> 1.992. This is the nearest node with no
+    # turn left.
+    'RJW': (-6.146325, 106.837196),
+    # Surabaya Kota, 556 m east, to the throat where its terminal roads meet
+    # the line from Gubeng and Sidotopo to Pasarturi. Its point is at the buffer
+    # stops, so 29 runs that pass it - Pandalungan, Jayabaya, Blambangan, at
+    # 50 km/h with arrival equal to departure - ran 561 m into the terminus and
+    # out, and turned again at the throat: SB-STM 1.674 -> 1.117 (1.460),
+    # SB-SGU 3.411 -> 2.852 (3.176), SB-SDT 2.590 -> 2.030 (2.046). The tables
+    # fit the terminus better, 0.34 km out in all against 0.68, but no train
+    # turns round at a pass, and that Gubeng - Segitigamesigit, 4.636, is
+    # Gubeng - Kota 3.176 plus Kota - Segitigamesigit 1.460 is no sign of a
+    # reversal: it holds at every station of every corridor, since each prints
+    # cumulative km. The 36 runs that start or end here are drawn to the
+    # throat, short of the platforms.
+    'SB': (-7.243411, 112.747191),
+    # Solo Balapan, 605 m east, to the junction of the Solojebres line, the
+    # Kadipiro line and the chord between them. The point snapped to a track
+    # whose only way east is round that triangle, so Solojebres - Solo Balapan,
+    # 116 runs, kinked 122 degrees at its apex: SLO-SK 2.502 -> 1.674 (2.141),
+    # SLO-PWS 2.832 -> 3.498 (2.836), SLO-KDO 3.535 -> 3.160 (3.467). The cache
+    # has no crossover between the station's tracks, so no point nearer the
+    # platforms serves both Purwosari - Solojebres and the 20 Kadipiro -
+    # Solojebres runs, half of which pass without stopping. Stopping trains
+    # are drawn at the junction, 0.6 km short of the platforms.
+    'SLO': (-7.55638, 110.826969),
+}
+
+# A run's segments that meet at a station by turning round, because the run
+# really does: (before, station, after) -> why. Sidotopo is a yard off the
+# Gubeng - Surabaya Kota line, and the Ketandan freight stops there 37 and 77
+# minutes on its way between them; the tables put Gubeng - Sidotopo - Kota at
+# 3.454 + 2.046 = 5.500 km, the route in and out is 5.436, and the line past
+# the yard is 2.852.
+REVERSALS = {
+    ('SGU', 'SDT', 'SB'): 'the Ketandan freight reverses in Sidotopo yard',
+    ('SB', 'SDT', 'SGU'): 'the Ketandan freight reverses in Sidotopo yard',
+}
+
 
 def segment_key(a: str, b: str) -> str:
     """A segment's key, "A>B": from A to B, never the same as B to A."""
@@ -340,18 +425,42 @@ def route_segment_reporting(g, where, a, b, kms=None):
     return path, None
 
 
-def u_turn_m(into, out) -> float:
-    """Metres the end of `into` and the start of `out` share, run back the same way.
+def _heading(p, q) -> float:
+    """Radians, of the way from p to q on a local plane."""
+    return math.atan2(q[0] - p[0], (q[1] - p[1]) * math.cos(math.radians(p[0])))
 
-    A run whose segments meet at a station by going in along some track and
-    back out along it reverses there. At a pass it cannot: the station's point
-    is off the line the run takes, on a terminal road or the other side of a
-    junction.
+
+def sharp_turns(path, span=TURN_SPAN, limit=TURN_LIMIT) -> list[tuple[float, float]]:
+    """(degrees, metres from the start) of every point where `path` turns over `limit`.
+
+    The turn at a point is between its heading from the point `span` metres
+    back and its heading to the point `span` metres on, or the path's ends where
+    it is shorter, so a reversal over a node, or a kink at a wye's apex with no
+    node shared, counts the same.
     """
-    k = 0
-    while k + 1 < len(into) and k + 1 < len(out) and into[-2 - k] == out[1 + k]:
-        k += 1
-    return length_m(out[:k + 1])
+    at = [0.0]
+    for a, b in zip(path, path[1:]):
+        at.append(at[-1] + hav(a, b))
+    out, j, k = [], 0, 1
+    for i in range(1, len(path) - 1):
+        while j + 1 < i and at[i] - at[j + 1] >= span:
+            j += 1
+        k = max(k, i + 1)
+        while k < len(path) - 1 and at[k] - at[i] < span:
+            k += 1
+        turn = _heading(path[i], path[k]) - _heading(path[j], path[i])
+        deg = math.degrees(abs((turn + math.pi) % (2 * math.pi) - math.pi))
+        if deg > limit:
+            out.append((deg, at[i]))
+    return out
+
+
+def joint_turn(into, out, span=TURN_SPAN) -> float:
+    """Degrees a run turns where segment `into` ends and segment `out` begins."""
+    path = into + out[1:]
+    near = length_m(into)
+    return max((d for d, m in sharp_turns(path, span, 0.0) if abs(m - near) <= span),
+               default=0.0)
 
 
 def _load(path: pathlib.Path, rebuild: str):
@@ -386,6 +495,11 @@ def main() -> None:
 
     g, _, _ = build_graph(rail, 'java')
     t1 = time.perf_counter()
+    for code, p in sorted(SNAP.items()):
+        if code in where and hav(where[code], p) > SNAP_M:
+            raise SystemExit(f'SNAP puts {code} {hav(where[code], p):.0f} m from its OSM '
+                             f'point, over {SNAP_M:.0f}: has OSM moved it?')
+    ends = {**where, **SNAP}
     print(f'inputs read and island graph built in {t1 - t0:.1f} s')
 
     keys = {no: run_segments(codes) for no, codes in sequences.items()}
@@ -401,7 +515,7 @@ def main() -> None:
             full[key], lines[key] = full[back][::-1], lines[back][::-1]
             continue
         once.append(key)
-        path, why = route_segment_reporting(g, where, a, b, tables.get((a, b)))
+        path, why = route_segment_reporting(g, ends, a, b, tables.get((a, b)))
         if why:
             failed.append((_both(key, library), why))
         full[key] = path
@@ -449,29 +563,38 @@ def main() -> None:
         print('  none')
     print(f'  ({tabled} of {len(once)} track segments have a table km)')
 
-    print('\nstations a run passes, whose segments run in and back out:')
-    turns = defaultdict(Counter)
+    print(f'\nrouting points moved off their OSM station point (SNAP):')
+    for code, p in sorted(SNAP.items()):
+        print(f'  {code}: {hav(where[code], p):.0f} m')
+
+    print(f'\nturns over {TURN_LIMIT:.0f} degrees within {TURN_SPAN:.0f} m:')
+    turned = []
+    for key in once:
+        for deg, m in sharp_turns(full[key])[:1]:
+            turned.append(f'{_both(key, library)}: {deg:.0f} degrees, {m:.0f} m in')
+    joints = Counter()
     for run in runs:
         codes = sequences[run['no']]
         for i in range(1, len(codes) - 1):
-            m = u_turn_m(full[segment_key(codes[i - 1], codes[i])],
-                         full[segment_key(codes[i], codes[i + 1])])
-            if m:
-                a, b = sorted((codes[i - 1], codes[i + 1]))
-                turns[(codes[i], a, b, round(m))][run['rows'][i][5]] += 1
-    shown = 0
-    for (s, a, b, m), kinds in sorted(turns.items(), key=lambda kv: (-kv[0][3], kv[0])):
-        passes = sum(n for k, n in kinds.items() if k in PASSES)
-        if passes:
-            shown += 1
-            print(f'  {s} between {a} and {b}: {m} m in and back out; '
-                  f'{passes} runs pass, {sum(kinds.values()) - passes} stop')
-    if not shown:
-        print('  none')
+            joints[tuple(codes[i - 1:i + 2])] += 1
+    for (a, s, b), n in sorted(joints.items()):
+        deg = joint_turn(full[segment_key(a, s)], full[segment_key(s, b)])
+        if deg > TURN_LIMIT:
+            if (a, s, b) in REVERSALS:
+                print(f'  {a}-{s}-{b}: {deg:.0f} degrees at {s}, {n} runs; kept: '
+                      f'{REVERSALS[(a, s, b)]}')
+            else:
+                turned.append(f'{a}-{s}-{b}: {deg:.0f} degrees at {s}, {n} runs')
+    for t in turned:
+        print(f'  !! {t}')
+    if not turned:
+        print('  none but the reversals named in REVERSALS')
 
-    if failed:
-        raise SystemExit(f'\n{len(failed)} segments have no route to trust, and nothing '
-                         'was written:\n' + '\n'.join(f'  {k}: {why}' for k, why in failed))
+    if failed or turned:
+        raise SystemExit(f'\n{len(failed) + len(turned)} segments or joints have no route '
+                         'to trust, and nothing was written:\n'
+                         + '\n'.join([f'  {k}: {why}' for k, why in failed]
+                                      + [f'  {t}' for t in turned]))
 
     for no, codes in sequences.items():
         ks = keys[no]

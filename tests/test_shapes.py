@@ -16,7 +16,8 @@ import pytest
 from conftest import committed
 from scripts.build_shapes import (build_graph, build_segments, hav, length_m, rdp,
                                   rdp_tolerance, route_between, route_segment_reporting,
-                                  run_segments, segment_key, table_kms, u_turn_m)
+                                  run_segments, segment_key, table_kms, sharp_turns,
+                                  joint_turn, REVERSALS, SNAP, SNAP_M)
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
@@ -143,14 +144,44 @@ def test_every_km_the_tables_print_for_a_pair_is_kept_both_ways():
     assert kms[('TGG', 'BBG')] == [6.976] and kms[('SMT', 'BBG')] == [3.0]
 
 
-def test_a_station_off_the_line_a_run_passes_is_found_as_a_u_turn():
-    # Surabaya Kota's point is at the buffers of its terminal roads; through
-    # trains to Pasarturi pass on the line beside it.
-    junction, buffers, west = (0.0, 0.0), (0.001, 0.0), (0.0, -0.01)
-    into = [(0.0, 0.01), junction, buffers]
-    out = [buffers, junction, west]
-    assert u_turn_m(into, out) == pytest.approx(hav(buffers, junction))
-    assert u_turn_m([(0.0, 0.01), junction], [junction, west]) == 0
+def test_a_segment_that_doubles_back_has_a_sharp_turn():
+    # Brumbung - Tanggung ran 619 m past the junction and back: 175 degrees.
+    out = [(0.0, 0.001 * i) for i in range(10)]
+    path = out + out[-2::-1] + [(-0.001 * i, 0.0) for i in range(1, 10)]
+    (deg, m), = sharp_turns(path)
+    assert deg == pytest.approx(180, abs=1) and m == pytest.approx(9 * 111.2, rel=0.01)
+
+
+def test_a_kink_with_no_node_shared_is_a_sharp_turn():
+    # Solojebres - Solo Balapan kinked 122 degrees at the apex of a wye.
+    apex = (0.0, 0.0)
+    path = [(-0.001 * i, 0.001 * i) for i in range(5, 0, -1)] + [apex]
+    path += [(-0.001 * i, -0.0004 * i) for i in range(1, 6)]
+    assert sharp_turns(path) and sharp_turns(path)[0][0] > 100
+
+
+def test_a_curve_a_train_can_run_is_not_a_turn():
+    # A quarter circle of 300 m radius, far tighter than any running line.
+    r = 300 / 111195
+    path = [(r * math.sin(math.pi / 2 * i / 30), r * math.cos(math.pi / 2 * i / 30))
+            for i in range(31)]
+    assert sharp_turns(path) == []
+
+
+def test_a_run_that_turns_round_where_its_segments_meet_is_caught():
+    into = [(0.0, 0.001 * i) for i in range(10)]
+    assert joint_turn(into, into[::-1]) == pytest.approx(180, abs=1)
+    assert joint_turn(into, [into[-1], (0.0, 0.01), (0.0, 0.011)]) == pytest.approx(0, abs=1)
+
+
+def test_every_snapped_station_is_near_its_osm_point():
+    path = ROOT / 'data' / 'stations.csv'
+    if not path.exists():
+        committed(path, 'scripts/build_stations.py')
+    where = {r['code']: (float(r['lat']), float(r['lon']))
+             for r in csv.DictReader(open(path, encoding='utf-8'))}
+    for code, p in SNAP.items():
+        assert 100 < hav(where[code], p) <= SNAP_M, code
 
 
 def committed_outputs():
@@ -230,3 +261,19 @@ def test_the_high_speed_line_is_left_out_of_the_graph(tmp_path):
     ]}))
     g, _, _ = build_graph(path, 'test')
     assert set(g.nodes()) == {(-6.8, 107.0), (-6.8, 107.01)}
+
+
+def test_no_committed_segment_or_joint_turns_round_but_the_named_reversals(outputs):
+    runs, keys, lines = outputs
+    track = {k: [p[1:3] for p in pts] for k, pts in lines.items()}
+    for key, path in track.items():
+        assert sharp_turns(path) == [], key
+    seen = set()
+    for run in runs:
+        codes = [row[0] for row in run['rows']]
+        for a, s, b in zip(codes, codes[1:], codes[2:]):
+            if (a, s, b) in seen:
+                continue
+            seen.add((a, s, b))
+            turned = joint_turn(track[f'{a}>{s}'], track[f'{s}>{b}']) > 100
+            assert turned == ((a, s, b) in REVERSALS), (a, s, b)
