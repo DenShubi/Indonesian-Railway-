@@ -58,12 +58,44 @@ STITCH = 25.0       # metres: join any two nodes this close, on whatever ways
 # the long way round, so no bridge closed the cut, and a 7 km hop routed 653 km.
 MAXJUMP = 5000.0
 BRIDGE = 6000.0     # metres: span a hole in the OSM data between components
-# Ways left out of the graph, by a part of their name. The Jakarta-Bandung
-# high-speed line is standard gauge and carries no train GAPEKA prints, but OSM
-# tags it railway=rail like KAI's metre-gauge track and the cache keeps no gauge,
-# so near Padalarang STITCH joined the two, 59 m apart, and a route from
-# Padalarang to Sukatani could run 9.6 km down the high-speed line.
-EXCLUDED = ('Kereta Cepat',)
+# Ways left out of the graph: every railway GAPEKA prints no train on, which
+# STITCH would otherwise join to KAI's wherever they come within 25 m. By tag,
+# light rail (LRT Jabodebek, LRT Jakarta, Kalayang, the Soekarno-Hatta airport
+# skytrain) and narrow gauge (sugar-mill lori lines, Kereta Wisata Ancol). By
+# a part of the name, whatever the tag: the Jakarta-Bandung high-speed line is
+# standard gauge, but OSM tags it railway=rail like KAI's metre-gauge track and
+# the cache keeps no gauge, so near Padalarang STITCH joined the two, 59 m
+# apart, and a route from Padalarang to Sukatani could run 9.6 km down it. The
+# light-rail names are there too, should OSM ever retag one rail. And a way
+# sharing two or more nodes with ways left out is a piece of their track, not a
+# crossing of it: the cache has three, unnamed, two at Halim and one near
+# Karawang, which alone was the high-speed line's last piece in the graph.
+EXCLUDED_RAILWAY = ('light_rail', 'narrow_gauge')
+EXCLUDED = ('Kereta Cepat', 'LRT', 'Kalayang')
+
+
+def excluded_ways(features) -> dict:
+    """{way id: why it is left out} for each LineString feature build_graph() skips."""
+    lines = [f for f in features if f['geometry']['type'] == 'LineString']
+    out, nodes = {}, set()
+    for i, f in enumerate(lines):
+        tags = f.get('properties') or {}
+        name = tags.get('name') or ''
+        if tags.get('railway') in EXCLUDED_RAILWAY:
+            out[tags.get('id', i)] = f"railway={tags['railway']}"
+        elif any(part in name for part in EXCLUDED):
+            out[tags.get('id', i)] = f'named {name}'
+        else:
+            continue
+        nodes |= {(round(la, 6), round(lo, 6)) for lo, la in f['geometry']['coordinates']}
+    for i, f in enumerate(lines):
+        tags = f.get('properties') or {}
+        if tags.get('id', i) in out:
+            continue
+        shared = {(round(la, 6), round(lo, 6)) for lo, la in f['geometry']['coordinates']} & nodes
+        if len(shared) >= 2:
+            out[tags.get('id', i)] = 'on track left out'
+    return out
 
 
 def hav(a, b):
@@ -76,8 +108,8 @@ def hav(a, b):
 def build_graph(rail_path, label):
     """Rail ways -> connected graph of (lat, lon) nodes.
 
-    Each way's consecutive nodes are joined, bar a jump over MAXJUMP; ways
-    whose name contains one of EXCLUDED are left out. Then any two nodes closer
+    Each way's consecutive nodes are joined, bar a jump over MAXJUMP; the ways
+    excluded_ways() names are left out. Then any two nodes closer
     than STITCH are joined, wherever they are on their ways, not only at way
     ends: OSM often ends one way beside, rather than on, a node of the next.
     Last, each piece the trunk cannot reach is bridged to it at their closest
@@ -85,13 +117,10 @@ def build_graph(rail_path, label):
     """
     gj = json.load(open(rail_path, encoding='utf-8'))
     g = nx.Graph()
-    excluded = 0
-    for f in gj['features']:
-        if f['geometry']['type'] != 'LineString':
-            continue
-        name = (f.get('properties') or {}).get('name') or ''
-        if any(part in name for part in EXCLUDED):
-            excluded += 1
+    left_out = excluded_ways(gj['features'])
+    lines = [f for f in gj['features'] if f['geometry']['type'] == 'LineString']
+    for i, f in enumerate(lines):
+        if (f.get('properties') or {}).get('id', i) in left_out:
             continue
         pts = [(round(la, 6), round(lo, 6)) for lo, la in f['geometry']['coordinates']]
         if len(pts) < 2:
@@ -125,9 +154,11 @@ def build_graph(rail_path, label):
             added += 1
 
     comps = sorted(nx.connected_components(g), key=len, reverse=True)
+    why = Counter(w if w.startswith(('railway=', 'on ')) else 'by name'
+                  for w in left_out.values())
     print(f'  {label}: {g.number_of_nodes()} nodes, {g.number_of_edges()} edges '
-          f'({added} stitched), {len(comps)} components; {excluded} ways left out '
-          f'by name ({", ".join(EXCLUDED)})', file=sys.stderr)
+          f'({added} stitched), {len(comps)} components; {len(left_out)} ways left out: '
+          + ', '.join(f'{n} {w}' for w, n in sorted(why.items())), file=sys.stderr)
 
     # Attach every island to the trunk at its closest approach. OpenStreetMap maps
     # some lines in disconnected pieces, and without this a trip gives up on the

@@ -15,6 +15,7 @@ import pytest
 
 from conftest import committed
 from scripts.build_shapes import (MAXJUMP, build_graph, build_segments, check_keys, hav,
+                                  excluded_ways,
                                   key_stations, length_m, point_coords, rdp, route_library,
                                   rdp_tolerance, route_between, route_segment_reporting,
                                   routing_point, run_ends, run_segments, segment_key,
@@ -383,6 +384,76 @@ def test_the_high_speed_line_is_left_out_of_the_graph(tmp_path):
     ]}))
     g, _, _ = build_graph(path, 'test')
     assert set(g.nodes()) == {(-6.8, 107.0), (-6.8, 107.01)}
+
+
+def way(coords, **tags):
+    return {'properties': tags, 'geometry': {'type': 'LineString', 'coordinates': coords}}
+
+
+def test_light_rail_narrow_gauge_and_their_names_are_left_out():
+    left = excluded_ways([
+        way([(106.0, -6.0), (106.01, -6.0)], id=1, railway='light_rail', name='LRT Jakarta'),
+        way([(113.0, -8.0), (113.01, -8.0)], id=2, railway='narrow_gauge', name='Lori'),
+        way([(106.6, -6.1), (106.61, -6.1)], id=3, railway='rail', name='LRT Jabodebek'),
+        way([(106.6, -6.2), (106.61, -6.2)], id=4, railway='rail', name='Kalayang Bandar Udara'),
+        way([(107.0, -6.8), (107.01, -6.8)], id=5, railway='rail',
+            name='Jalur Kereta Cepat Jakarta–Bandung'),
+        way([(110.0, -7.0), (110.01, -7.0)], id=6, railway='rail', name='Jalur Kereta Api X'),
+    ])
+    assert sorted(left) == [1, 2, 3, 4, 5]
+
+
+def test_a_way_along_track_left_out_is_left_out_but_one_crossing_it_is_not():
+    # Near Karawang an unnamed two-node way lay on the high-speed line, the
+    # graph's 28th component; a level crossing shares one node and is kept.
+    hsr = way([(107.0, -6.4), (107.01, -6.4), (107.02, -6.4)], id=1, railway='rail',
+              name='Jalur Kereta Cepat Jakarta–Bandung')
+    piece = way([(107.0, -6.4), (107.01, -6.4)], id=2, railway='rail')
+    crossing = way([(107.01, -6.39), (107.01, -6.4), (107.01, -6.41)], id=3, railway='rail')
+    assert excluded_ways([hsr, piece, crossing]) == {
+        1: 'named Jalur Kereta Cepat Jakarta–Bandung', 2: 'on track left out'}
+
+
+def test_a_light_rail_way_is_not_in_the_graph(tmp_path):
+    path = tmp_path / 'rail.geojson'
+    path.write_text(json.dumps({'features': [
+        way([(106.65, -6.13), (106.66, -6.13)], railway='rail', name='Jalur KA Bandara'),
+        way([(106.66, -6.1301), (106.67, -6.13)], railway='light_rail',
+            name='Kalayang Bandar Udara')]}))
+    g, _, _ = build_graph(path, 'test')
+    assert set(g.nodes()) == {(-6.13, 106.65), (-6.13, 106.66)}
+
+
+@pytest.fixture(scope='module')
+def rail_features():
+    path = ROOT / 'data' / 'osm' / 'java' / 'rail.geojson'
+    if not path.exists():
+        committed(path, 'scripts/fetch_osm.py java')
+    return json.loads(path.read_text(encoding='utf-8'))['features']
+
+
+def test_what_the_cache_leaves_out_of_the_graph(rail_features):
+    left = excluded_ways(rail_features)
+    why = collections.Counter(w if not w.startswith('named') else 'named' for w in left.values())
+    assert why == {'railway=light_rail': 260, 'railway=narrow_gauge': 158, 'named': 314,
+                   'on track left out': 3}
+    assert {i for i, w in left.items() if w == 'on track left out'} == {
+        1210774938, 1238927568, 1238927569}
+    assert {w for w in left.values() if w.startswith('named')} == {
+        'named Jalur Kereta Cepat Jakarta–Bandung'}
+
+
+def test_no_committed_segment_touches_a_railway_left_out(outputs, rail_features):
+    # The Soekarno-Hatta airport segment once ended on a Kalayang node, 125 m
+    # past the KAI line's end over a bridged hole.
+    _, _, lines = outputs
+    left = excluded_ways(rail_features)
+    kept = {(round(la, 6), round(lo, 6)) for f in rail_features
+            if f['properties']['id'] not in left for lo, la in f['geometry']['coordinates']}
+    out = {(round(la, 6), round(lo, 6)) for f in rail_features
+           if f['properties']['id'] in left for lo, la in f['geometry']['coordinates']} - kept
+    for key, pts in lines.items():
+        assert not {(p[1], p[2]) for p in pts} & out, key
 
 
 def test_no_committed_segment_or_joint_turns_round_but_the_named_reversals(outputs):
