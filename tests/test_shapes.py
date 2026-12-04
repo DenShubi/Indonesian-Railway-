@@ -15,6 +15,7 @@ import pytest
 
 from conftest import committed
 from scripts.build_shapes import (MAXJUMP, build_graph, build_segments, check_keys, hav,
+                                  far_points, row_calls,
                                   excluded_ways,
                                   key_stations, length_m, point_coords, rdp, route_library,
                                   rdp_tolerance, route_between, route_segment_reporting,
@@ -231,6 +232,27 @@ def test_a_call_two_points_take_fails():
     with pytest.raises(ValueError, match='west and east'):
         routing_point('S', ('A', 'pass', 'C'), {'S': {**TOY['S'], 'east': Point(
             None, (('*', 'pass', '*'),), '')}})
+
+
+def test_a_call_is_read_as_a_stop_or_a_pass_by_its_row_s_kind():
+    # An untimed stop ("Berh Sb") is a stop, so it routes as one: read as a
+    # pass, it would send a stopping train to Surabaya Kota's throat.
+    rows = [['A', 'A', 100, None, 100, 'origin', ''],
+            ['B', 'B', 100, None, None, 'untimed_stop', ''],
+            ['C', 'C', 100, None, None, 'untimed_pass', ''],
+            ['D', 'D', 100, 300, 360, 'stop', ''],
+            ['E', 'E', 100, 400, 400, 'pass', ''],
+            ['F', 'F', 100, 500, None, 'destination', '']]
+    assert row_calls(rows) == [(None, 'start', 'B'), ('A', 'stop', 'C'), ('B', 'pass', 'D'),
+                               ('C', 'stop', 'E'), ('D', 'pass', 'F'), ('E', 'end', None)]
+
+
+def test_a_routing_point_too_far_from_its_marker_fails():
+    # 0.0063 degrees of latitude is 700.5 m, 0.0062 is 689.4 m.
+    where = {'S': (0.0, 0.0)}
+    assert far_points(where, {'S': (0.0, 0.0), 'S@near': (0.0062, 0.0)}) == []
+    far = far_points(where, {'S': (0.0, 0.0), 'S@far': (0.0063, 0.0)})
+    assert len(far) == 1 and 'S@far is 701 m' in far[0] and 'over 700' in far[0]
 
 
 def test_a_run_s_ends_name_the_point_at_each_station_that_has_them():
@@ -737,16 +759,17 @@ def test_the_short_guard_bounds_even_the_shortest_tabled_pair():
 
 
 def test_every_committed_segment_is_close_to_its_table_km(outputs):
-    # Tighter than the guard above: the worst trusted segment is 1.24 times its
-    # table km and 0.63 km over it. Below, the guard itself, which the two
-    # routing points placed short of Solo Balapan and Surabaya Kota clear by
-    # 54 and 76 m.
+    # Above, tighter than the detour guard: the worst trusted segment is 1.24
+    # times its table km and 0.63 km over it. Below, the short guard itself.
+    # The pairs SHORT allows, and every segment with a routing point at an end,
+    # are held to their own km instead (see the pin tests).
     _, _, lines = outputs
     tables = table_km_of()
     for key, pts in lines.items():
         a, b = key_stations([key])
         kms = tables.get((a, b))
-        if not kms or frozenset((a, b)) in SHORT:
+        if not kms or frozenset((a, b)) in SHORT or '@' in key:
             continue
         km = pts[-1][3]
-        assert min(kms) * 0.85 - 0.2 <= km <= max(kms) * 1.3 + 0.6, (key, km, kms)
+        assert min(kms) * SHORT_GUARD - SHORT_GUARD_KM <= km <= max(kms) * 1.3 + 0.6, \
+            (key, km, kms)

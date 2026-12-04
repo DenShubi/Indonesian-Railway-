@@ -522,8 +522,10 @@ def tiny_gtfs(tmp_path, newline=b'\n'):
     return src
 
 
-def test_the_zip_is_the_same_bytes_on_any_platform(tmp_path, monkeypatch):
+def test_the_zip_s_bytes_do_not_depend_on_the_platform_or_line_ends(tmp_path, monkeypatch):
     # ZipInfo marks an entry made on MS-DOS on Windows and on Unix elsewhere.
+    # One Python, so one zlib: a build linking zlib-ng may deflate the same
+    # bytes differently, which no setting here can change (see zip_feed).
     src = tiny_gtfs(tmp_path)
     made = []
     for platform in ('win32', 'linux'):

@@ -394,4 +394,4 @@ def test_the_committed_bundle_is_what_the_committed_inputs_build(bundle_bytes):
                           (ROOT / 'gtfs' / 'segments.txt', 'scripts/build_shapes.py')]:
         if not path.exists():
             committed(path, rebuild)
-    assert encode(build_bundle(*load_inputs())) == bundle_bytes
+    assert encode(build_bundle(*load_inputs())[0]) == bundle_bytes

@@ -52,7 +52,6 @@ geometry they mark -- and the build says so.
 
 Usage:  python scripts/make_bundle.py
 """
-import csv
 import gzip
 import json
 import math
@@ -65,8 +64,8 @@ sys.path.insert(0, str(ROOT / 'scripts'))
 from build_gtfs import (AGENCIES, _load, input_problems, long_names,     # noqa: E402
                         route_id, routes_of, row_km, run_from_record, service_id,
                         FAKULTATIF)
-from build_shapes import (REVERSALS, TURN_LIMIT, joint_turn, reversal_kept,  # noqa: E402
-                          segment_key, station)
+from build_shapes import (TURN_LIMIT, joint_turn, reversal_kept, segment_key,  # noqa: E402
+                          station)
 from gapeka.timetables import Run, estimate_times                         # noqa: E402
 
 D = ROOT / 'data'
@@ -256,8 +255,9 @@ def drop_untimed_passes(trips: list[dict]) -> list[dict]:
 def build_bundle(records: list[dict], trains: list[dict], placed: list[dict],
                  keys: dict[str, list[str]],
                  lines: dict[str, list[tuple[float, float, float]]],
-                 regions: list[dict]) -> dict:
-    """The bundle, from the committed inputs as main() loads them.
+                 regions: list[dict]) -> tuple[dict, list[str]]:
+    """(the bundle, the reversals kept), from the committed inputs as
+    main() loads them; the second is doubling_back()'s kept list.
 
     `lines` holds each segment's points as (lat, lon, km from its start).
     SystemExit if the inputs disagree or a run doubles back.
@@ -275,7 +275,7 @@ def build_bundle(records: list[dict], trains: list[dict], placed: list[dict],
     if problems:
         raise SystemExit('the inputs disagree, and nothing was written:\n'
                          + '\n'.join(f'  {p}' for p in problems))
-    refused, _ = doubling_back(runs, keys, lines)
+    refused, kept = doubling_back(runs, keys, lines)
     if refused:
         raise SystemExit(f'{len(refused)} calls double back where segments meet, and '
                          'nothing was written:\n' + '\n'.join(f'  {r}' for r in refused))
@@ -289,7 +289,7 @@ def build_bundle(records: list[dict], trains: list[dict], placed: list[dict],
     published = published_lines(regions, route_rows)
     color = route_colors(route_rows, {rid: c for rid, (_, c) in published.items()})
     used = sorted({k for t in trips for k in t['g']})
-    return {
+    bundle = {
         'regions': [{'id': r['id'], 'name': r['name'], 'subtitle': r.get('subtitle', ''),
                      'bbox': r['bbox']}
                     for r in regions if r['id'] not in PSEUDO_REGIONS],
@@ -304,6 +304,7 @@ def build_bundle(records: list[dict], trains: list[dict], placed: list[dict],
                          'd': [round(d, 3) for *_, d in lines[k]]} for k in used},
         'trips': trips,
     }
+    return bundle, kept
 
 
 def encode(bundle: dict) -> bytes:
@@ -338,8 +339,7 @@ def load_inputs() -> tuple:
 
 def main() -> None:
     inputs = load_inputs()
-    bundle = build_bundle(*inputs)
-    _, kept = doubling_back([run_from_record(r) for r in inputs[0]], inputs[3], inputs[4])
+    bundle, kept = build_bundle(*inputs)
 
     full = encode(bundle)
     lean = encode({**bundle, 'trips': drop_untimed_passes(bundle['trips'])})

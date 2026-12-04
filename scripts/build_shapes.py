@@ -10,11 +10,12 @@ the island's OSM rail graph and shared by every run that prints the pair:
   data/gapeka/run_segments.json  {"<run no>": ["A>B", "B>C", ...]}, in printed order
 
 The graph is one for the whole island, from data/osm/java/rail.geojson: way
-geometry less the high-speed line, any two nodes closer than STITCH joined, and
-each piece of track the rest cannot reach bridged to it at their closest
-approach, up to BRIDGE. A
-station is snapped to its nearest node, and route_between() takes the shortest
-track between two of them. The reverse of a pair is the same track reversed, so
+geometry less every railway GAPEKA prints no train on (excluded_ways(): the
+high-speed line, light rail and narrow gauge), any two nodes closer than STITCH
+joined, and each piece of track the rest cannot reach bridged to it at their
+closest approach, up to BRIDGE. Each routing end -- a station's marker, or one
+of the named routing points in POINTS -- is snapped to its nearest node, and
+route_between() takes the shortest track between two of them. The reverse of a pair is the same track reversed, so
 the two directions never disagree. Each segment is simplified with
 Ramer-Douglas-Peucker at a tolerance that grows with its length, and its two
 station ends always survive, so consecutive segments of a run meet exactly.
@@ -345,6 +346,15 @@ TURN_SPAN, TURN_LIMIT = 40.0, 100.0
 # fails on one in either direction. A segment at a point with no pin for its
 # neighbour fails the build.
 SNAP_M = 700.0      # metres: no routing point farther than this from its marker
+
+
+def far_points(where: dict, ends: dict) -> list[str]:
+    """Why each routing point farther than SNAP_M from its station's marker
+    fails the build: `where` holds the markers, `ends` every routing end."""
+    return [f'routing point {end} is {hav(where[station(end)], p):.0f} m from its marker, '
+            f'over {SNAP_M:.0f}: has OSM moved the station?'
+            for end, p in sorted(ends.items())
+            if '@' in end and hav(where[station(end)], p) > SNAP_M]
 
 
 class Point(NamedTuple):
@@ -839,10 +849,9 @@ def main() -> None:
     g, _, _ = build_graph(rail, 'java')
     t1 = time.perf_counter()
     ends = point_coords(where)
-    for end, p in sorted(ends.items()):
-        if '@' in end and hav(where[station(end)], p) > SNAP_M:
-            raise SystemExit(f'routing point {end} is {hav(where[station(end)], p):.0f} m from '
-                             f'its marker, over {SNAP_M:.0f}: has OSM moved the station?')
+    far = far_points(where, ends)
+    if far:
+        raise SystemExit('\n'.join(far))
     print(f'inputs read and island graph built in {t1 - t0:.1f} s')
 
     routed, unmatched = {}, []
@@ -954,7 +963,7 @@ def main() -> None:
 
     points = 0
     with open(G / 'segments.txt', 'w', newline='', encoding='utf-8') as fh:
-        w = csv.writer(fh)
+        w = csv.writer(fh, lineterminator='\n')
         w.writerow(['segment_id', 'pt_lat', 'pt_lon', 'pt_sequence', 'dist_traveled'])
         for key in sorted(lines):
             line, dist = lines[key], 0.0

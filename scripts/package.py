@@ -23,13 +23,20 @@ FILE_644 = 0o100644 << 16         # ZipInfo.external_attr: a regular file, rw-r-
 
 
 def zip_feed(src: pathlib.Path, dest: pathlib.Path, names=FEED) -> None:
-    """Zip `names` from `src` into `dest`, the same bytes wherever it runs.
+    """Zip `names` from `src` into `dest`, the same bytes on any platform
+    whose Python links the same deflate library.
 
     Each entry is stamped STAMP, not the time it was zipped; its line ends
     are LF, whether git checked the file out with CRLF or not; and it says it
     was made on Unix, as a regular rw-r--r-- file. Left to itself, ZipInfo
     marks an entry made on MS-DOS (0) on Windows and on Unix (3) elsewhere, so
     one feed zipped to different bytes by platform.
+
+    What this cannot fix is the compressed data itself. Deflate fixes the
+    format, not the encoder's choices: zlib and zlib-ng can compress the same
+    bytes differently and both decompress correctly, and some Python builds
+    link zlib-ng. So the zip is byte-identical between builds using the same
+    zlib, and holds the same files, byte for byte once unzipped, everywhere.
     """
     with zipfile.ZipFile(dest, 'w', zipfile.ZIP_DEFLATED) as z:
         for name in names:
