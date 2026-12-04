@@ -173,6 +173,15 @@ def test_a_curve_a_train_can_run_is_not_a_turn():
     assert sharp_turns(path) == []
 
 
+def test_a_turn_a_little_past_where_two_segments_meet_is_the_joint_s():
+    # The run turns round 22 m into its next segment, not on the station node:
+    # the joint is judged over TURN_SPAN either side, not at the node alone.
+    into = [(0.0, 0.0001 * i) for i in range(10)]
+    out = [into[-1], (0.0, 0.001), (0.0, 0.0011)] + [(0.0, 0.0011 - 0.0001 * i)
+                                                     for i in range(1, 12)]
+    assert joint_turn(into, out) == pytest.approx(180, abs=1)
+
+
 def test_a_run_that_turns_round_where_its_segments_meet_is_caught():
     into = [(0.0, 0.001 * i) for i in range(10)]
     assert joint_turn(into, into[::-1]) == pytest.approx(180, abs=1)
@@ -490,6 +499,8 @@ def test_a_named_reversal_is_kept_only_at_a_stop_long_enough_to_turn_round():
 def test_a_run_passing_a_named_reversal_s_station_is_refused():
     # A future passing run printing SGU-SDT-SB would otherwise be exempt.
     assert reversal_kept(KETANDAN, ['SDT', 'Sidotopo', 30, 36000, 36000, 'pass', '']) is None
+    # Kind decides, not times: a pass is refused even printed with two.
+    assert reversal_kept(KETANDAN, ['SDT', 'Sidotopo', 30, 36000, 38220, 'pass', '']) is None
     assert reversal_kept(KETANDAN, ['SDT', 'Sidotopo', 30, None, None, 'untimed_pass', '']) is None
     assert reversal_kept(KETANDAN, ['SDT', 'Sidotopo', 30, None, None, 'untimed_stop', '']) is None
 
@@ -551,6 +562,13 @@ def test_the_guard_allows_half_as_much_again_as_the_tables_and_a_kilometre(times
 
 def test_the_guard_judges_by_the_largest_km_the_tables_print():
     g, where = u_route(1.0, 15.5)
+    assert route_segment_reporting(g, where, 'A', 'B', kms=[5.0, 10.0])[1] is None
+
+
+def test_the_short_guard_judges_by_the_smallest_km_the_tables_print():
+    # Alastua - Brumbung prints 5.976 and 6.856: a route fitting the smaller is
+    # not short. Against 5 km the bound is 4.05; against 10 it would be 8.3.
+    g, where = u_route(1.0, 4.5)
     assert route_segment_reporting(g, where, 'A', 'B', kms=[5.0, 10.0])[1] is None
 
 
@@ -620,12 +638,32 @@ def test_a_pair_s_reverse_is_its_track_reversed_and_routed_once():
     assert full['A>B'][0] == track[0]
 
 
+def test_the_library_holds_each_segment_to_the_km_its_stations_print():
+    # A 10 km route across a 5 km gap is inside the straight-line guard's 12 km
+    # but not the tables' 5 km times 1.5 plus 1: only the table km catches it,
+    # looked up by station, whatever routing point each end names.
+    g, where = u_route(5.0, 10.0)
+    where = {'A@west': where['A'], 'B': where['B']}
+    lib = build_segments([['A@west', 'B']])
+    assert route_library(g, where, lib, {})[3] == []
+    (keys, why), = route_library(g, where, lib, {('A', 'B'): [5.0]})[3]
+    assert keys == 'A@west>B' and "tables' 5.000" in why
+    # From below too: 8.2 km is short against 10, and only the tables say so.
+    g, where = u_route(3.5, 8.2)                            # 9 km straight-line bound
+    where = {'A@west': where['A'], 'B': where['B']}
+    assert route_library(g, where, lib, {})[3] == []
+    assert 'only 8.2' in route_library(g, where, lib, {('A', 'B'): [10.0]})[3][0][1]
+
+
 def test_keys_that_do_not_give_back_a_run_s_stations_fail():
     check_keys({'1': ['A', 'B', 'C']}, {'1': ['A>B', 'B>C']})
     with pytest.raises(SystemExit, match='run 1'):
         check_keys({'1': ['A', 'B', 'C']}, {'1': ['A>B', 'C>B']})
     with pytest.raises(SystemExit, match='run 1'):
         check_keys({'1': ['A', 'B', 'C']}, {'1': ['A>B']})
+    check_keys({'1': ['A', 'B', 'C']}, {'1': ['A>B@x', 'B@x>C']})
+    with pytest.raises(SystemExit, match='do not meet'):
+        check_keys({'1': ['A', 'B', 'C']}, {'1': ['A>B@x', 'B@y>C']})
 
 
 def table_km_of(runs_path=ROOT / 'data' / 'gapeka' / 'network.json'):
