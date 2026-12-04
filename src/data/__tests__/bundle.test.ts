@@ -34,6 +34,16 @@ describe('the departures board', () => {
     expect(net.callsByStop.get('A')?.map((call) => call.trip.n)).toEqual(['1', '2']);
   });
 
+  it('lists the calls at each station in departure order', () => {
+    const late = trip('3', LOCAL().g, LOCAL().k.map((k) => [k[0] + 3600, k[1] + 3600, k[2], k[3], k[4]]));
+    const net = buildNetwork(bundleOf([late, LOCAL(), EXPRESS()]));
+    expect(net.callsByStop.get('B')?.map((call) => call.trip.n)).toEqual(['2', '3']);
+    expect(net.callsByStop.get('A')?.map((call) => call.trip.n)).toEqual(['2', '1', '3']);
+    for (const calls of NET.callsByStop.values()) {
+      for (let i = 1; i < calls.length; i++) expect(calls[i].departure).toBeGreaterThanOrEqual(calls[i - 1].departure);
+    }
+  });
+
   it('holds exactly the stop rows of the committed bundle', () => {
     let calls = 0;
     for (const list of NET.callsByStop.values()) {
@@ -100,6 +110,14 @@ describe('station positions', () => {
     expect([at.lon, at.lat]).toEqual(east);
   });
 
+  it('draws a station where its trains stop, however many more pass it elsewhere', () => {
+    // One train stops at C's eastern point; two more pass the plain one.
+    const stopAt = trip('4', ['B>C@east', 'C@east>D'], [[0, 0, 0, 'B', STOP], [600, 660, 10.5, 'C', STOP], [1260, 1260, 20, 'D', STOP]]);
+    const b = bundleOf([EXPRESS(), stopAt, trip('5', EXPRESS().g, EXPRESS().k)]);
+    const at = buildNetwork(b).stationPositions.get('C')!;
+    expect([at.lon, at.lat]).toEqual(b.segments['C@east>D'].c[0]);
+  });
+
   it('draws a station only passed through on its track, and keeps an unserved marker', () => {
     const b = bundleOf([EXPRESS()]);
     const net = buildNetwork(b);
@@ -109,20 +127,28 @@ describe('station positions', () => {
     expect(net.stationPositions.get('Z')).toMatchObject({ lon: 5, lat: 5, offsetM: 0 });
   });
 
-  it('draws every real station on a point where its trains stand', () => {
-    const joints = new Map<string, Set<string>>();
+  it('draws every real station on a point where its trains stop, or pass if none stops', () => {
+    // Counting passes too would draw Kasugihan 258 m and Brumbung 618 m from
+    // where any train stops.
+    const stops = new Map<string, Set<string>>();
+    const passes = new Map<string, Set<string>>();
     for (const t of REAL.trips) {
       t.k.forEach((k, i) => {
         const seg = i < t.g.length ? REAL.segments[t.g[i]] : REAL.segments[t.g[i - 1]];
         const p = i < t.g.length ? seg.c[0] : seg.c[seg.c.length - 1];
-        if (!joints.has(k[3])) joints.set(k[3], new Set());
-        joints.get(k[3])!.add(`${p[0]},${p[1]}`);
+        const byCode = isStop(k) ? stops : passes;
+        if (!byCode.has(k[3])) byCode.set(k[3], new Set());
+        byCode.get(k[3])!.add(`${p[0]},${p[1]}`);
       });
     }
-    for (const [code, points] of joints) {
+    const off: string[] = [];
+    for (const code of new Set([...stops.keys(), ...passes.keys()])) {
       const at = NET.stationPositions.get(code)!;
-      expect(points.has(`${at.lon},${at.lat}`), code).toBe(true);
+      const points = stops.get(code) ?? passes.get(code)!;
+      if (!points.has(`${at.lon},${at.lat}`)) off.push(code);
     }
+    expect(off).toEqual([]);
+    expect(stops.has('KH') && stops.has('BBG')).toBe(true);
   });
 });
 
@@ -147,6 +173,16 @@ describe('the network', () => {
   it('rejects a trip whose segments and keyframes do not pair up', () => {
     const broken: Bundle = bundleOf([trip('7', ['A>B'], EXPRESS().k)]);
     expect(() => validate(broken)).toThrow(/4 keyframes against 1 segments/);
+  });
+
+  it('rejects a trip whose segment does not join its keyframes', () => {
+    const k = EXPRESS().k.map((f) => [...f] as Keyframe);
+    k[2][3] = 'D';
+    expect(() => validate(bundleOf([trip('9', EXPRESS().g, k)]))).toThrow(/segment B>C does not join B to D/);
+    // A routing point names its station before the @.
+    expect(() =>
+      validate(bundleOf([trip('9', ['B>C@east', 'C@east>D'], [[0, 0, 0, 'B', STOP], [600, 600, 10.5, 'C', PASS], [1200, 1200, 20, 'D', STOP]])])),
+    ).not.toThrow();
   });
 
   it('rejects a trip naming a segment the bundle lacks', () => {

@@ -19,6 +19,7 @@ import {
   buildTimeIndex,
   motionDistance,
   motionOf,
+  nextStopAfter,
   secondsToNextDeparture,
   trainAt,
   tripsAround,
@@ -103,6 +104,33 @@ describe('the motion between two stops', () => {
     // In numbers: 72 km/h, 2 km out, 200 s after leaving.
     expect(motionDistance(m, 200)).toBeCloseTo(2, 9);
     expect(motionDistance(m, 100)).toBeCloseTo(0.5, 9);
+  });
+
+  it('brakes into a stop over EASE_KM even when a pass comes before it', () => {
+    // C to D, 10 km in 600 s, C a pass: uniform braking from 72 km/h over the
+    // last 2 km, which take 200 s.
+    const m = buildMotion(EXPRESS());
+    expect(motionDistance(m, 1600)).toBeCloseTo(28, 9);
+    expect(motionDistance(m, 1700)).toBeCloseTo(29.5, 9);
+    expect(motionDistance(m, 1750)).toBeCloseTo(30 - 0.125, 9);
+  });
+
+  it('gives a pass the harmonic mean of the speeds either side, weighted by their times', () => {
+    // The express at B: 8 km in the 400 s from its ease knot, then 10 km in 600 s.
+    const m = buildMotion(EXPRESS());
+    const at = m.t.indexOf(600);
+    const [h0, h1, d0, d1] = [400, 600, 8 / 400, 10 / 600];
+    const w0 = 2 * h1 + h0;
+    const w1 = h1 + 2 * h0;
+    expect(m.v[at]).toBeCloseTo((w0 + w1) / (w0 / d0 + w1 / d1), 12);
+  });
+
+  it('stands still at a stop it does not dwell at', () => {
+    const t = stretch([STOP, STOP, STOP], [[10, 600], [10, 600]]);
+    const m = buildMotion(t);
+    expect(m.v[m.t.indexOf(600)]).toBe(0);
+    expect((motionDistance(m, 600) - motionDistance(m, 599)) * 3600).toBeLessThan(1);
+    expect((motionDistance(m, 601) - motionDistance(m, 600)) * 3600).toBeLessThan(1);
   });
 
   it('never goes backwards, on any real run', () => {
@@ -236,6 +264,14 @@ describe('easing only at stops', () => {
 });
 
 describe('previous and next stop', () => {
+  it('finds the next stop after a keyframe, past any passes', () => {
+    expect([0, 1, 2, 3].map((i) => nextStopAfter(EXPRESS(), i))).toEqual([3, 3, 3, -1]);
+    expect([0, 1, 2, 3].map((i) => nextStopAfter(LOCAL(), i))).toEqual([1, 2, 3, -1]);
+    const anggrek = realTrip('1');
+    expect(anggrek.k[1][4] & PASS).toBe(PASS);
+    expect(isStop(anggrek.k[nextStopAfter(anggrek, 0)])).toBe(true);
+  });
+
   it('skips passes', () => {
     const b = bundleOf([EXPRESS()]);
     const express = b.trips[0];

@@ -2,7 +2,7 @@
  * The hover card over a train, after Mini Tokyo 3D's: the line's colour down one
  * edge, then the line, the service, where it has just been and where it is going.
  */
-import { stopName, type Network } from '../data/bundle';
+import { stopName, type Bundle, type Network } from '../data/bundle';
 import { formatClock } from '../sim/clock';
 import { nextStopAfter, type TrainState } from '../sim/trains';
 
@@ -16,51 +16,52 @@ function esc(text: string): string {
   return text.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
 }
 
+/** The card's contents for one train. */
+export function tooltipMarkup(bundle: Bundle, state: TrainState): string {
+  const route = bundle.routes[state.trip.r];
+  const frames = state.trip.k;
+  const rows: string[] = [];
+
+  // Previous and next are stops: the stations a train runs through are not
+  // where it has been or where it is going.
+  if (state.dwelling) {
+    rows.push(
+      `<div class="tip-row"><span class="muted">At:</span> ${esc(stopName(bundle, state.toStop))} ` +
+        `${formatClock(frames[state.nextIndex][1], false)}</div>`,
+    );
+    const after = nextStopAfter(state.trip, state.nextIndex);
+    if (after >= 0) {
+      rows.push(
+        `<div class="tip-row"><span class="muted">Next stop:</span> ${esc(stopName(bundle, frames[after][3]))} ` +
+          `${formatClock(frames[after][0], false)}</div>`,
+      );
+    }
+  } else {
+    if (state.fromIndex < state.nextIndex) {
+      const previous = frames[state.fromIndex];
+      rows.push(
+        `<div class="tip-row"><span class="muted">Previous stop:</span> ${esc(stopName(bundle, previous[3]))} ` +
+          `${formatClock(previous[1], false)}</div>`,
+      );
+    }
+    rows.push(
+      `<div class="tip-row"><span class="muted">Next stop:</span> ${esc(stopName(bundle, state.toStop))} ` +
+        `${formatClock(state.toArrival, false)}</div>`,
+    );
+  }
+
+  return (
+    `<div class="tip-line">${esc(route.name)}</div>` +
+    `<div class="tip-row"><span class="badge">Commuter</span> for ${esc(state.trip.h)}</div>` +
+    `<div class="tip-row"><span class="muted">Train number:</span> ${esc(state.trip.n)}</div>` +
+    rows.join('')
+  );
+}
+
 export function initTooltip(net: Network): TrainTooltip {
   const el = document.getElementById('tooltip') as HTMLElement;
   const { bundle } = net;
   let signature = '';
-
-  function markup(state: TrainState): string {
-    const route = bundle.routes[state.trip.r];
-    const frames = state.trip.k;
-    const rows: string[] = [];
-
-    // Previous and next are stops: the stations a train runs through are not
-    // where it has been or where it is going.
-    if (state.dwelling) {
-      rows.push(
-        `<div class="tip-row"><span class="muted">At:</span> ${esc(stopName(bundle, state.toStop))} ` +
-          `${formatClock(frames[state.nextIndex][1], false)}</div>`,
-      );
-      const after = nextStopAfter(state.trip, state.nextIndex);
-      if (after >= 0) {
-        rows.push(
-          `<div class="tip-row"><span class="muted">Next stop:</span> ${esc(stopName(bundle, frames[after][3]))} ` +
-            `${formatClock(frames[after][0], false)}</div>`,
-        );
-      }
-    } else {
-      if (state.fromIndex < state.nextIndex) {
-        const previous = frames[state.fromIndex];
-        rows.push(
-          `<div class="tip-row"><span class="muted">Previous stop:</span> ${esc(stopName(bundle, previous[3]))} ` +
-            `${formatClock(previous[1], false)}</div>`,
-        );
-      }
-      rows.push(
-        `<div class="tip-row"><span class="muted">Next stop:</span> ${esc(stopName(bundle, state.toStop))} ` +
-          `${formatClock(state.toArrival, false)}</div>`,
-      );
-    }
-
-    return (
-      `<div class="tip-line">${esc(route.name)}</div>` +
-      `<div class="tip-row"><span class="badge">Commuter</span> for ${esc(state.trip.h)}</div>` +
-      `<div class="tip-row"><span class="muted">Train number:</span> ${esc(state.trip.n)}</div>` +
-      rows.join('')
-    );
-  }
 
   return {
     show(state, x, y) {
@@ -71,7 +72,7 @@ export function initTooltip(net: Network): TrainTooltip {
       if (next !== signature) {
         signature = next;
         el.style.setProperty('--chip', route.color);
-        el.innerHTML = markup(state);
+        el.innerHTML = tooltipMarkup(bundle, state);
       }
       const width = el.parentElement?.clientWidth ?? 0;
       el.style.left = `${Math.min(Math.max(x, 140), Math.max(width - 140, 140))}px`;
