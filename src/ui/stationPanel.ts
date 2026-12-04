@@ -3,12 +3,18 @@
  */
 import { stopName, type Network, type StopCode } from '../data/bundle';
 import { formatClock } from '../sim/clock';
+import { isShown, type Visibility } from '../sim/trains';
 
 const LIMIT = 10;
 
-export function renderStationPanel(net: Network, code: StopCode, time: number): string {
+/**
+ * The board lists the runs the map shows: FAKULTATIF runs only when they are
+ * shown (`options`, as given to activeTrains), so choosing a train on the board
+ * never selects one that is not drawn.
+ */
+export function renderStationPanel(net: Network, code: StopCode, time: number, options: Visibility = {}): string {
   const { bundle } = net;
-  const calls = net.callsByStop.get(code) ?? [];
+  const calls = (net.callsByStop.get(code) ?? []).filter((call) => isShown(call.trip, options));
   const upcoming = calls.filter((call) => call.departure >= time).slice(0, LIMIT);
   const shown = upcoming.length > 0 ? upcoming : calls.slice(0, LIMIT);
 

@@ -282,11 +282,18 @@ export interface Visibility {
 }
 
 /**
- * Whether a trip is drawn. FAKULTATIF is a property of the run, not the route:
- * freight such as Ketandan shares its route with REGULER runs.
+ * Whether a run is shown at all: a FAKULTATIF run only when asked for.
+ * FAKULTATIF is a property of the run, not the route: freight such as Ketandan
+ * shares its route with REGULER runs. The map and the departures board both ask
+ * this, so a board never lists a train the map does not draw.
  */
+export function isShown(trip: BundleTrip, options: Visibility = {}): boolean {
+  return options.fakultatif === true || !trip.f;
+}
+
+/** Whether a trip is drawn: its route is visible and the run is shown. */
 export function isVisible(trip: BundleTrip, visibleRoutes: Set<string>, options: Visibility = {}): boolean {
-  return visibleRoutes.has(trip.r) && (options.fakultatif === true || !trip.f);
+  return visibleRoutes.has(trip.r) && isShown(trip, options);
 }
 
 /** Width of a time bucket in the index, in seconds. */

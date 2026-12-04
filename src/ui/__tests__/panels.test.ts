@@ -1,9 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { assembleShape, buildNetwork } from '../../data/bundle';
-import { EXPRESS, LOCAL, bundleOf } from '../../data/__tests__/fixtures';
+import { EXPRESS, LOCAL, REAL, bundleOf, trip } from '../../data/__tests__/fixtures';
 import { trainAt } from '../../sim/trains';
+import { renderStationPanel } from '../stationPanel';
 import { tooltipMarkup } from '../tooltip';
 import { renderTrainPanel } from '../trainPanel';
+
+/** The run numbers a departures board lists. */
+function board(html: string): string[] {
+  return [...html.matchAll(/data-trip="([^"]*)"/g)].map((m) => m[1]);
+}
 
 /** The route diagram's rows, name and whether each is marked done. */
 function diagram(html: string): [string, boolean][] {
@@ -51,3 +57,32 @@ describe('the train panel', () => {
   });
 });
 
+describe('the departures board', () => {
+  const regular = LOCAL();
+  const fakultatif = trip('F2', regular.g, regular.k.map((k) => [k[0] + 60, k[1] + 60, k[2], k[3], k[4]]), { f: true });
+  const net = buildNetwork(bundleOf([regular, fakultatif]));
+
+  it('leaves out FAKULTATIF runs, as the map does, unless they are shown', () => {
+    expect(board(renderStationPanel(net, 'B', 0))).toEqual(['2']);
+    expect(renderStationPanel(net, 'B', 0)).toContain('1 scheduled calls per day');
+    expect(board(renderStationPanel(net, 'B', 0, { fakultatif: true }))).toEqual(['2', 'F2']);
+  });
+
+  it('lists no FAKULTATIF run at any real station by default', () => {
+    // 1,175 FAKULTATIF calls at 194 stations, none of them drawn by default.
+    const real = buildNetwork(REAL);
+    let hidden = 0;
+    for (const [code, calls] of real.callsByStop) {
+      const html = renderStationPanel(real, code, 0);
+      const listed = new Set(board(html));
+      expect(html).toContain(`${calls.filter((call) => !call.trip.f).length} scheduled calls per day`);
+      for (const call of calls) {
+        if (call.trip.f) {
+          hidden += 1;
+          expect(listed.has(call.trip.n)).toBe(false);
+        }
+      }
+    }
+    expect(hidden).toBe(1175);
+  });
+});
