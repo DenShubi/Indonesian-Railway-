@@ -1,0 +1,316 @@
+"""The app's bundle: every run a trip, every row a keyframe, segments shared.
+
+The rule tests build runs by hand, so each shows one rule. The rest hold the
+committed data/bundle.json to the timetables, the GTFS feed and the segment
+library it was built from.
+"""
+import csv
+import gzip
+import json
+import pathlib
+from collections import defaultdict
+
+import pytest
+
+from conftest import committed
+from scripts.build_gtfs import row_km, run_from_record
+from scripts.gapeka.timetables import Row, Run
+from scripts.make_bundle import (ESTIMATED, FREIGHT_COLOR, PASS, TARGET_GZ, build_bundle,
+                                 doubling_back, drop_untimed_passes, encode, keyframes,
+                                 load_inputs, oklch_hex, published_lines, route_colors,
+                                 trip_record)
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+BUNDLE_PATH = ROOT / 'data' / 'bundle.json'
+
+PRINTED = ('origin', 'destination', 'stop', 'pass')
+UNTIMED = ('untimed_pass', 'untimed_stop')
+
+# A small run, one row of each kind: origin 08:00, an untimed stop, a timed
+# stop 08:10-08:11, a timed pass at 08:15, an untimed pass, and the
+# destination at 08:25.
+RUN = Run('9', 'Test', 'A', 'F', (
+    Row('A', 'Alpha', 90, None, 28800, 'origin', ''),
+    Row('B', 'Bravo', 90, None, None, 'untimed_stop', ''),
+    Row('C', 'Charlie', 90, 29400, 29460, 'stop', ''),
+    Row('D', 'Delta', 90, 29700, 29700, 'pass', ''),
+    Row('E', 'Echo', 90, None, None, 'untimed_pass', ''),
+    Row('F', 'Foxtrot', 90, 30300, None, 'destination', ''),
+))
+KEYS = ['A>B', 'B>C', 'C>D', 'D>E', 'E>F']
+LENGTHS = {'A>B': 3.0, 'B>C': 7.0, 'C>D': 5.0, 'D>E': 2.5, 'E>F': 7.5}
+TRAIN = {'no': '9', 'jenis': 'REGULER', 'category': 'Argo', 'service': 'Test',
+         'operator': 'PT. KAI', 'runs': ['9']}
+
+
+# --- rules ------------------------------------------------------------------
+
+def test_every_row_is_a_keyframe_with_its_printed_or_estimated_time():
+    k = keyframes(RUN, [0.0, 3.0, 10.0, 15.0, 17.5, 25.0])
+    assert k == [
+        [28800, 28800, 0.0, 'A', 0],                       # origin: arrives as it departs
+        [28980, 28980, 3.0, 'B', ESTIMATED],               # 3 of 10 km into 08:00-08:10
+        [29400, 29460, 10.0, 'C', 0],
+        [29700, 29700, 15.0, 'D', PASS],
+        [29850, 29850, 17.5, 'E', PASS | ESTIMATED],       # 2.5 of 10 km into 08:15-08:25
+        [30300, 30300, 25.0, 'F', 0],
+    ]
+
+
+def test_a_pass_is_flagged_as_one_and_a_stop_is_not():
+    flags = [f for *_, f in keyframes(RUN, [0.0, 3.0, 10.0, 15.0, 17.5, 25.0])]
+    assert [bool(f & PASS) for f in flags] == [False, False, False, True, True, False]
+
+
+def test_keyframe_km_are_where_the_run_s_segments_join():
+    trip = trip_record(RUN, TRAIN, KEYS, row_km(KEYS, LENGTHS))
+    assert [k[2] for k in trip['k']] == [0.0, 3.0, 10.0, 15.0, 17.5, 25.0]
+    assert trip['g'] == KEYS
+
+
+def test_a_trip_carries_its_route_category_operator_and_headsign():
+    trip = trip_record(RUN, TRAIN, KEYS, row_km(KEYS, LENGTHS))
+    assert {k: trip[k] for k in 'nrhcof'} == {
+        'n': '9', 'r': 'KA_ARGO_TEST', 'h': 'Foxtrot', 'c': 'Argo', 'o': 'KAI', 'f': False}
+
+
+def test_a_fakultatif_run_is_marked_as_one():
+    train = {**TRAIN, 'no': '9F', 'jenis': 'FAKULTATIF'}
+    assert trip_record(RUN, train, KEYS, row_km(KEYS, LENGTHS))['f'] is True
+
+
+def test_leaving_out_untimed_passes_leaves_every_other_row():
+    trip = trip_record(RUN, TRAIN, KEYS, row_km(KEYS, LENGTHS))
+    lean = drop_untimed_passes([trip])[0]
+    assert [k[3] for k in lean['k']] == ['A', 'B', 'C', 'D', 'F']
+    assert [k[3] for k in trip['k']] == ['A', 'B', 'C', 'D', 'E', 'F']
+
+
+def test_oklch_converts_exactly_at_the_srgb_primaries():
+    assert oklch_hex(0.627955, 0.257683, 29.2339) == '#ff0000'
+    assert oklch_hex(0.866432, 0.294827, 142.4953) == '#00ff00'
+    assert oklch_hex(0.452014, 0.313214, 264.052) == '#0000ff'
+
+
+def test_a_colour_outside_srgb_keeps_its_lightness_and_hue_and_loses_chroma():
+    r, g, b = (int(oklch_hex(0.5, 0.4, 145)[i:i + 2], 16) for i in (1, 3, 5))
+    assert g > r and g > b and all(0 <= v <= 255 for v in (r, g, b))
+
+
+ROWS = {
+    'KA_ARGO_X': {'category': 'Argo', 'service': 'X'},
+    'KA_ARGO_Y': {'category': 'Argo', 'service': 'Y'},
+    'KA_BARANG_Z': {'category': 'Barang', 'service': 'Z'},
+    'KA_EKONOMI_LOKAL_COMMUTER_LINE_DHOHO': {'category': 'Ekonomi Lokal',
+                                             'service': 'Commuter Line Dhoho'},
+}
+
+
+def test_services_in_a_category_share_a_hue_at_different_lightness():
+    colors = route_colors(ROWS, {})
+    assert colors['KA_ARGO_X'] != colors['KA_ARGO_Y']
+
+
+def test_freight_is_one_neutral_grey():
+    assert route_colors(ROWS, {})['KA_BARANG_Z'] == FREIGHT_COLOR == '#8a9099'
+
+
+def test_a_published_line_keeps_its_colour():
+    colors = route_colors(ROWS, {'KA_EKONOMI_LOKAL_COMMUTER_LINE_DHOHO': '#E4572E'})
+    assert colors['KA_EKONOMI_LOKAL_COMMUTER_LINE_DHOHO'] == '#E4572E'
+
+
+def test_a_category_with_no_colour_fails():
+    with pytest.raises(SystemExit, match='Kereta Hantu'):
+        route_colors({'KA_K_Q': {'category': 'Kereta Hantu', 'service': 'Q'}}, {})
+
+
+def test_a_region_s_line_is_found_by_its_service_and_the_island_is_not_a_region():
+    regions = [{'id': 'surabaya', 'colors': {'Dhoho': 'e4572e'}},
+               {'id': 'java', 'colors': {'Ghost': '000000'}}]
+    assert published_lines(regions, ROWS) == {
+        'KA_EKONOMI_LOKAL_COMMUTER_LINE_DHOHO': ('surabaya', '#E4572E')}
+
+
+def test_a_region_s_line_the_register_lacks_fails():
+    with pytest.raises(SystemExit, match='Prameks'):
+        published_lines([{'id': 'yogyakarta', 'colors': {'Prameks': '2e8b74'}}], ROWS)
+
+
+def _line(*lonlats):
+    """A segment's points, (lat, lon, km), from (lon, lat) pairs; km unused here."""
+    return [(la, lo, 0.0) for lo, la in lonlats]
+
+
+def test_a_run_turning_back_where_two_segments_meet_is_refused():
+    run = Run('7', 'T', 'P', 'R', (Row('P', 'P', 90, None, 0, 'origin', ''),
+                                    Row('Q', 'Q', 90, 60, 60, 'pass', ''),
+                                    Row('R', 'R', 90, 120, None, 'destination', '')))
+    east = _line((110.000, -7.0), (110.005, -7.0), (110.010, -7.0))
+    lines = {'P>Q': east, 'Q>R': east[::-1]}
+    refused, kept = doubling_back([run], {'7': ['P>Q', 'Q>R']}, lines)
+    assert len(refused) == 1 and 'KA 7' in refused[0] and not kept
+    lines['Q>R'] = _line((110.010, -7.0), (110.015, -7.0))
+    assert doubling_back([run], {'7': ['P>Q', 'Q>R']}, lines) == ([], [])
+
+
+# --- the committed bundle ---------------------------------------------------
+
+@pytest.fixture(scope='module')
+def bundle_bytes() -> bytes:
+    if not BUNDLE_PATH.exists():
+        committed(BUNDLE_PATH, 'scripts/make_bundle.py')
+    return BUNDLE_PATH.read_bytes()
+
+
+@pytest.fixture(scope='module')
+def bundle(bundle_bytes) -> dict:
+    return json.loads(bundle_bytes)
+
+
+@pytest.fixture(scope='module')
+def runs() -> list[Run]:
+    path = ROOT / 'data' / 'gapeka' / 'timetables.json'
+    if not path.exists():
+        committed(path, 'scripts/parse_gapeka.py')
+    return [run_from_record(r) for r in json.loads(path.read_text(encoding='utf-8'))['runs']]
+
+
+@pytest.fixture(scope='module')
+def trips(bundle) -> dict[str, dict]:
+    return {t['n']: t for t in bundle['trips']}
+
+
+def test_the_bundle_holds_every_run_once_and_every_station(bundle, trips, runs):
+    assert len(bundle['trips']) == len(trips) == len(runs) == 2089
+    assert set(trips) == {r.no for r in runs}
+    assert len(bundle['stops']) == 466
+
+
+def test_every_printed_time_reaches_the_bundle_unchanged(trips, runs):
+    for run in runs:
+        k = trips[run.no]['k']
+        assert len(k) == len(run.rows), run.no
+        for row, frame in zip(run.rows, k):
+            assert frame[3] == row.code
+            if row.kind in PRINTED:
+                assert not frame[4] & ESTIMATED, (run.no, row.code)
+                assert frame[0] == (row.arr if row.arr is not None else row.dep), run.no
+                assert frame[1] == (row.dep if row.dep is not None else row.arr), run.no
+            else:
+                assert frame[4] & ESTIMATED, (run.no, row.code)
+
+
+def test_a_pass_is_flagged_as_one(trips, runs):
+    assert trips['1']['k'][1][3:] == ['TES', PASS]          # KA 1 runs through Tandes
+    for run in runs:
+        for row, frame in zip(run.rows, trips[run.no]['k']):
+            assert bool(frame[4] & PASS) == (row.kind in ('pass', 'untimed_pass'))
+
+
+# Review Focus 3
+def test_keyframe_distances_and_times_never_decrease(bundle):
+    for t in bundle['trips']:
+        ds = [k[2] for k in t['k']]
+        assert ds == sorted(ds), t['n']
+        times = [x for k in t['k'] for x in k[:2]]
+        assert times == sorted(times), t['n']
+
+
+def test_no_run_calls_at_a_station_twice(bundle):
+    for t in bundle['trips']:
+        codes = [k[3] for k in t['k']]
+        assert len(codes) == len(set(codes)), t['n']
+
+
+def test_keyframes_match_the_gtfs_feed_time_for_time_and_km_for_km(trips):
+    path = ROOT / 'gtfs' / 'stop_times.txt'
+    if not path.exists():
+        committed(path, 'scripts/build_gtfs.py')
+    rows = defaultdict(list)
+    for r in csv.DictReader(open(path, encoding='utf-8')):
+        rows[r['trip_id']].append(r)
+
+    def secs(t):
+        h, m, s = map(int, t.split(':'))
+        return h * 3600 + m * 60 + s
+    assert set(rows) == set(trips)
+    for no, st in rows.items():
+        st.sort(key=lambda r: int(r['stop_sequence']))
+        for r, k in zip(st, trips[no]['k']):
+            assert [secs(r['arrival_time']), secs(r['departure_time']),
+                    float(r['shape_dist_traveled']), r['stop_id']] == k[:4], no
+            assert (r['timepoint'] == '0') == bool(k[4] & ESTIMATED), no
+            assert (r['pickup_type'] == '1') == bool(k[4] & PASS), no
+
+
+def test_every_trip_s_segments_are_in_the_bundle_and_meet_end_to_end(bundle):
+    segs = bundle['segments']
+    used = set()
+    for t in bundle['trips']:
+        assert len(t['g']) == len(t['k']) - 1, t['n']
+        for a, b in zip(t['g'], t['g'][1:]):
+            assert segs[a]['c'][-1] == segs[b]['c'][0], (t['n'], a, b)
+        km = 0.0
+        for key, k in zip(t['g'], t['k'][1:]):
+            km = round(km + segs[key]['d'][-1], 3)
+            assert k[2] == km, (t['n'], key)
+        used.update(t['g'])
+    assert used == set(segs)
+    for key, s in segs.items():
+        assert len(s['c']) == len(s['d']) >= 2 and s['d'][0] == 0, key
+        assert s['d'] == sorted(s['d']), key
+
+
+def test_no_run_doubles_back_but_the_ketandan_freight_at_sidotopo(bundle, runs):
+    lines = {k: [(la, lo, d) for (lo, la), d in zip(s['c'], s['d'])]
+             for k, s in bundle['segments'].items()}
+    keys = {t['n']: t['g'] for t in bundle['trips']}
+    refused, kept = doubling_back(runs, keys, lines)
+    assert refused == []
+    assert sorted(k.split(':')[0] for k in kept) == ['KA 2763F', 'KA 2764F']
+    assert all(' at SDT,' in k for k in kept)
+
+
+def test_the_island_pseudo_region_does_not_reach_the_picker(bundle):
+    assert [r['id'] for r in bundle['regions']] == ['surabaya', 'bandung', 'yogyakarta']
+
+
+def test_the_published_lines_keep_their_colours(bundle):
+    regions = json.loads((ROOT / 'data' / 'regions.json').read_text(encoding='utf-8'))
+    for region in regions:
+        if region['id'] == 'java':
+            continue
+        for name, color in region['colors'].items():
+            hits = [r for r in bundle['routes'].values()
+                    if r['name'] == f'Commuter Line {name}']
+            assert len(hits) == 1, name
+            assert (hits[0]['color'], hits[0]['g']) == ('#' + color, region['id'])
+    assert sum(r['g'] != '' for r in bundle['routes'].values()) == 12
+
+
+def test_every_trip_s_route_exists_and_every_route_has_a_trip(bundle):
+    assert {t['r'] for t in bundle['trips']} == set(bundle['routes'])
+    assert len(bundle['routes']) == 144
+    for r in bundle['routes'].values():
+        assert len(r['color']) == 7 and r['color'].startswith('#')
+
+
+def test_fakultatif_runs_are_the_register_s(bundle):
+    assert sum(t['f'] for t in bundle['trips']) == 135
+    assert all(t['f'] == ('F' in t['n']) for t in bundle['trips'])
+
+
+def test_the_bundle_gzips_under_the_target(bundle_bytes):
+    assert len(gzip.compress(bundle_bytes)) < TARGET_GZ
+
+
+def test_the_committed_bundle_is_what_the_committed_inputs_build(bundle_bytes):
+    for path, rebuild in [(ROOT / 'data' / 'gapeka' / 'trains.json', 'scripts/parse_gapeka.py'),
+                          (ROOT / 'data' / 'stations.csv', 'scripts/build_stations.py'),
+                          (ROOT / 'data' / 'gapeka' / 'run_segments.json',
+                           'scripts/build_shapes.py'),
+                          (ROOT / 'gtfs' / 'segments.txt', 'scripts/build_shapes.py')]:
+        if not path.exists():
+            committed(path, rebuild)
+    assert encode(build_bundle(*load_inputs())) == bundle_bytes
