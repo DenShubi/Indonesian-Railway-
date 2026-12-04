@@ -15,7 +15,7 @@
     "check": "tsc --noEmit",
     "test:py": "python -m pytest -q",
     "verify:geometry": "node scripts/check-geometry.mjs",
-    "verify:gapeka": "python scripts/validate_gapeka.py"
+    "verify:gapeka": "python scripts/verify_distances.py"
   },
   "dependencies": {
     "maplibre-gl": "^6.16.0",
