@@ -1,0 +1,2 @@
+feed_publisher_name,feed_publisher_url,feed_lang,feed_start_date,feed_end_date,feed_version,feed_notes
+Indonesian Railway Visualizer (unofficial),https://github.com/DenShubi/Indonesian-Railway-,id,20261201,20271130,GAPEKA 2026 (KP-DJKA 116/2026),"Unofficial; built from GAPEKA 2026. Trips on service FAKULTATIF are paths reserved for trains that may run on days GAPEKA does not name; their calendar is active on no day. Times with timepoint=0 are estimated by distance, not printed."

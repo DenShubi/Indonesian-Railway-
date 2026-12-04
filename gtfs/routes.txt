@@ -1,13 +1,145 @@
-route_id,agency_id,route_short_name,route_long_name,route_type,route_color,region
-CL_SURABAYA_DHOHO,KAIC,Dhoho,Commuter Line Dhoho,2,E4572E,surabaya
-CL_SURABAYA_PENATARAN,KAIC,Penataran,Commuter Line Penataran,2,2E9BD6,surabaya
-CL_SURABAYA_SUPAS,KAIC,Supas,Commuter Line Supas,2,27A567,surabaya
-CL_SURABAYA_ARJONEGORO,KAIC,Arjonegoro,Commuter Line Arjonegoro,2,9B6BC9,surabaya
-CL_SURABAYA_JENGGALA,KAIC,Jenggala,Commuter Line Jenggala,2,E9A13B,surabaya
-CL_SURABAYA_BLORASURA,KAIC,Blorasura,Commuter Line Blorasura,2,C2456E,surabaya
-CL_BANDUNG_BANDUNG_RAYA,KAIC,Bandung Raya,Commuter Line Bandung Raya,2,1F8FA8,bandung
-CL_BANDUNG_GARUT,KAIC,Garut,Commuter Line Garut,2,6AA84F,bandung
-CL_BANDUNG_WALAHAR,KAIC,Walahar,Commuter Line Walahar,2,B4603A,bandung
-CL_BANDUNG_JATILUHUR,KAIC,Jatiluhur,Commuter Line Jatiluhur,2,8E6BB5,bandung
-CL_YOGYAKARTA_YOGYAKARTA,KAIC,Yogyakarta,Commuter Line Yogyakarta,2,D14836,yogyakarta
-CL_YOGYAKARTA_PRAMEKS,KAIC,Prameks,Commuter Line Prameks,2,2E8B74,yogyakarta
+route_id,agency_id,route_short_name,route_long_name,route_desc,route_type
+KA_ARGO_ANGGREK,KAI,,Anggrek,Argo,2
+KA_ARGO_ARGO_SEMERU,KAI,,Argo Semeru,Argo,2
+KA_ARGO_BIMA,KAI,,Bima,Argo,2
+KA_ARGO_ARGO_WILIS,KAI,,Argo Wilis,Argo,2
+KA_ARGO_TURANGGA,KAI,,Turangga,Argo,2
+KA_ARGO_ARGO_LAWU,KAI,,Argo Lawu,Argo,2
+KA_ARGO_ARGO_DWIPANGGA,KAI,,Argo Dwipangga,Argo,2
+KA_ARGO_MURIA,KAI,,Muria,Argo,2
+KA_ARGO_TAKSAKA,KAI,,Taksaka,Argo,2
+KA_ARGO_ARGO_ANJASMORO,KAI,,Argo Anjasmoro,Argo,2
+KA_EKSEKUTIF_PANDALUNGAN,KAI,,Pandalungan,Eksekutif,2
+KA_EKSEKUTIF_GAJAYANA,KAI,,Gajayana,Eksekutif,2
+KA_EKSEKUTIF_BRAWIJAYA,KAI,,Brawijaya,Eksekutif,2
+KA_EKSEKUTIF_SEMBRANI,KAI,,Sembrani,Eksekutif,2
+KA_EKSEKUTIF_MANAHAN,KAI,,Manahan,Eksekutif,2
+KA_EKSEKUTIF_PURWOJAYA,KAI,,Purwojaya,Eksekutif,2
+KA_EKSEKUTIF_BOROBUDUR,KAI,,borobudur,Eksekutif,2
+KA_EKSEKUTIF_GAJAYANA_FAKULTATIF,KAI,,Gajayana Fakultatif,Eksekutif,2
+KA_EKSEKUTIF_PANDAWA,KAI,,Pandawa,Eksekutif,2
+KA_EKSEKUTIF_CAMPURAN_SANGKURIANG,KAI,,Sangkuriang,Eksekutif Campuran,2
+KA_EKSEKUTIF_CAMPURAN_MALABAR,KAI,,Malabar,Eksekutif Campuran,2
+KA_EKSEKUTIF_CAMPURAN_GAYABARU_SELATAN,KAI,,Gayabaru Selatan,Eksekutif Campuran,2
+KA_EKSEKUTIF_CAMPURAN_JAYABAYA,KAI,,Jayabaya,Eksekutif Campuran,2
+KA_EKSEKUTIF_CAMPURAN_MUTIARA_SELATAN,KAI,,Mutiara Selatan,Eksekutif Campuran,2
+KA_EKSEKUTIF_CAMPURAN_HARINA,KAI,,Harina,Eksekutif Campuran,2
+KA_EKSEKUTIF_CAMPURAN_LODAYA,KAI,,Lodaya,Eksekutif Campuran,2
+KA_EKSEKUTIF_CAMPURAN_SANCAKA,KAI,,Sancaka,Eksekutif Campuran,2
+KA_EKSEKUTIF_CAMPURAN_GUNUNGJATI,KAI,,Gunungjati,Eksekutif Campuran,2
+KA_EKSEKUTIF_CAMPURAN_CAKRABUANA,KAI,,Cakrabuana,Eksekutif Campuran,2
+KA_EKSEKUTIF_CAMPURAN_BATAVIA,KAI,,Batavia,Eksekutif Campuran,2
+KA_EKSEKUTIF_CAMPURAN_PANGANDARAN,KAI,,Pangandaran,Eksekutif Campuran,2
+KA_EKSEKUTIF_CAMPURAN_PAPANDAYAN,KAI,,Papandayan,Eksekutif Campuran,2
+KA_EKSEKUTIF_CAMPURAN_PARAHYANGAN,KAI,,Parahyangan,Eksekutif Campuran,2
+KA_EKSEKUTIF_CAMPURAN_PARAHYANGAN_FAKULTATIF,KAI,,Parahyangan Fakultatif,Eksekutif Campuran,2
+KA_EKSEKUTIF_CAMPURAN_CIREBON_FAKULTATIF,KAI,,Cirebon Fakultatif,Eksekutif Campuran,2
+KA_EKSEKUTIF_CAMPURAN_BLAMBANGAN,KAI,,Blambangan,Eksekutif Campuran,2
+KA_EKSEKUTIF_CAMPURAN_SINGASARI,KAI,,Singasari,Eksekutif Campuran,2
+KA_EKSEKUTIF_CAMPURAN_BRANTAS,KAI,,Brantas,Eksekutif Campuran,2
+KA_EKSEKUTIF_CAMPURAN_RANGGAJATI,KAI,,Ranggajati,Eksekutif Campuran,2
+KA_EKSEKUTIF_CAMPURAN_WIJAYA_KUSUMA,KAI,,Wijaya Kusuma,Eksekutif Campuran,2
+KA_EKSEKUTIF_CAMPURAN_BANGUNKARTA,KAI,,Bangunkarta,Eksekutif Campuran,2
+KA_EKSEKUTIF_CAMPURAN_GUMARANG,KAI,,Gumarang,Eksekutif Campuran,2
+KA_EKSEKUTIF_CAMPURAN_DHARMAWANGSA,KAI,,Dharmawangsa,Eksekutif Campuran,2
+KA_EKSEKUTIF_CAMPURAN_MADIUN_JAYA,KAI,,Madiun Jaya,Eksekutif Campuran,2
+KA_EKSEKUTIF_CAMPURAN_SENJA_UTAMA_SOLO,KAI,,Senja Utama Solo,Eksekutif Campuran,2
+KA_EKSEKUTIF_CAMPURAN_FAJAR_UTAMA_SOLO,KAI,,Fajar Utama Solo,Eksekutif Campuran,2
+KA_EKSEKUTIF_CAMPURAN_MATARAM,KAI,,Mataram,Eksekutif Campuran,2
+KA_EKSEKUTIF_CAMPURAN_KERTANEGARA,KAI,,Kertanegara,Eksekutif Campuran,2
+KA_EKSEKUTIF_CAMPURAN_MALIOBORO,KAI,,Malioboro,Eksekutif Campuran,2
+KA_EKSEKUTIF_CAMPURAN_BOGOWONTO,KAI,,Bogowonto,Eksekutif Campuran,2
+KA_EKSEKUTIF_CAMPURAN_GAJAHWONG,KAI,,Gajahwong,Eksekutif Campuran,2
+KA_EKSEKUTIF_CAMPURAN_SENJA_UTAMA_YK,KAI,,Senja Utama Yk,Eksekutif Campuran,2
+KA_EKSEKUTIF_CAMPURAN_FAJAR_UTAMA_YK,KAI,,Fajar Utama Yk,Eksekutif Campuran,2
+KA_EKSEKUTIF_CAMPURAN_SAWUNGGALIH,KAI,,Sawunggalih,Eksekutif Campuran,2
+KA_EKSEKUTIF_CAMPURAN_CIREMAI,KAI,,Ciremai,Eksekutif Campuran,2
+KA_EKSEKUTIF_CAMPURAN_MENOREH,KAI,,Menoreh,Eksekutif Campuran,2
+KA_EKSEKUTIF_CAMPURAN_TAWANGJAYA_PREMIUM,KAI,,Tawangjaya Premium,Eksekutif Campuran,2
+KA_EKSEKUTIF_CAMPURAN_SANCAKA_UTARA,KAI,,Sancaka Utara,Eksekutif Campuran,2
+KA_EKSEKUTIF_CAMPURAN_IJEN,KAI,,Ijen,Eksekutif Campuran,2
+KA_EKSEKUTIF_CAMPURAN_TEGAL_BAHARI,KAI,,Tegal Bahari,Eksekutif Campuran,2
+KA_EKSEKUTIF_CAMPURAN_KAMANDAKA,KAI,,Kamandaka,Eksekutif Campuran,2
+KA_EKSEKUTIF_CAMPURAN_JOGLOSEMARKERTO,KAI,,Joglosemarkerto,Eksekutif Campuran,2
+KA_EKSEKUTIF_CAMPURAN_KALIGUNG,KAI,,Kaligung,Eksekutif Campuran,2
+KA_EKSEKUTIF_CAMPURAN_BANYUBIRU,KAI,,Banyubiru,Eksekutif Campuran,2
+KA_EKSEKUTIF_CAMPURAN_MUTIARA_TIMUR,KAI,,Mutiara Timur,Eksekutif Campuran,2
+KA_EKSEKUTIF_CAMPURAN_PANGRANGO,KAI,,Pangrango,Eksekutif Campuran,2
+KA_EKSEKUTIF_CAMPURAN_AMBARAWA,KAI,,Ambarawa,Eksekutif Campuran,2
+KA_EKSEKUTIF_CAMPURAN_BLORA_JAYA,KAI,,Blora Jaya,Eksekutif Campuran,2
+KA_EKSEKUTIF_CAMPURAN_LOGAWA,KAI,,Logawa,Eksekutif Campuran,2
+KA_EKONOMI_JARAK_JAUH_MAJAPAHIT,KAI,,Majapahit,Ekonomi Jarak Jauh,2
+KA_EKONOMI_JARAK_JAUH_MATARMAJA,KAI,,Matarmaja,Ekonomi Jarak Jauh,2
+KA_EKONOMI_JARAK_JAUH_JAYAKARTA,KAI,,Jayakarta,Ekonomi Jarak Jauh,2
+KA_EKONOMI_JARAK_JAUH_KERTAJAYA,KAI,,Kertajaya,Ekonomi Jarak Jauh,2
+KA_EKONOMI_JARAK_JAUH_JAKA_TINGKIR,KAI,,Jaka Tingkir,Ekonomi Jarak Jauh,2
+KA_EKONOMI_JARAK_JAUH_PROGO,KAI,,Progo,Ekonomi Jarak Jauh,2
+KA_EKONOMI_JARAK_JAUH_TAWANG_JAYA,KAI,,Tawang Jaya,Ekonomi Jarak Jauh,2
+KA_EKONOMI_JARAK_JAUH_AMBARAWA,KAI,,Ambarawa,Ekonomi Jarak Jauh,2
+KA_EKONOMI_JARAK_JAUH_AIRLANGGA,KAI,,Airlangga,Ekonomi Jarak Jauh,2
+KA_EKONOMI_JARAK_JAUH_KAHURIPAN,KAI,,Kahuripan,Ekonomi Jarak Jauh,2
+KA_EKONOMI_JARAK_JAUH_PASUNDAN,KAI,,Pasundan,Ekonomi Jarak Jauh,2
+KA_EKONOMI_JARAK_JAUH_SRI_TANJUNG,KAI,,Sri Tanjung,Ekonomi Jarak Jauh,2
+KA_EKONOMI_JARAK_JAUH_BENGAWAN,KAI,,Bengawan,Ekonomi Jarak Jauh,2
+KA_EKONOMI_JARAK_JAUH_SERAYU,KAI,,Serayu,Ekonomi Jarak Jauh,2
+KA_EKONOMI_JARAK_JAUH_KUTOJAYA_SELATAN,KAI,,Kutojaya Selatan,Ekonomi Jarak Jauh,2
+KA_EKONOMI_JARAK_JAUH_TAWANGALUN,KAI,,Tawangalun,Ekonomi Jarak Jauh,2
+KA_EKONOMI_JARAK_JAUH_PROBOWANGI,KAI,,Probowangi,Ekonomi Jarak Jauh,2
+KA_EKONOMI_JARAK_JAUH_CIKURAY,KAI,,Cikuray,Ekonomi Jarak Jauh,2
+KA_EKONOMI_JARAK_JAUH_ARJUNO,KAI,,Arjuno,Ekonomi Jarak Jauh,2
+KA_EKONOMI_JARAK_JAUH_BANYUBIRU,KAI,,Banyubiru,Ekonomi Jarak Jauh,2
+KA_EKONOMI_LOKAL_SILIWANGI,KAI,,Siliwangi,Ekonomi Lokal,2
+KA_EKONOMI_LOKAL_COMMUTER_LINE_MERAK,KCI,,Commuter Line Merak,Ekonomi Lokal,2
+KA_EKONOMI_LOKAL_COMMUTER_LINE_WALAHAR,KCI,,Commuter Line Walahar,Ekonomi Lokal,2
+KA_EKONOMI_LOKAL_COMMUTER_LINE_JATILUHUR,KCI,,Commuter Line Jatiluhur,Ekonomi Lokal,2
+KA_EKONOMI_LOKAL_COMMUTER_LINE_GARUT,KCI,,Commuter Line Garut,Ekonomi Lokal,2
+KA_EKONOMI_LOKAL_COMMUTER_LINE_BANDUNG_RAYA,KCI,,Commuter Line Bandung Raya,Ekonomi Lokal,2
+KA_EKONOMI_LOKAL_COMMUTER_LINE_DHOHO,KCI,,Commuter Line Dhoho,Ekonomi Lokal,2
+KA_EKONOMI_LOKAL_COMMUTER_LINE_PENATARAN,KCI,,Commuter Line Penataran,Ekonomi Lokal,2
+KA_EKONOMI_LOKAL_COMMUTER_LINE_BLORASURA,KCI,,Commuter Line Blorasura,Ekonomi Lokal,2
+KA_EKONOMI_LOKAL_COMMUTER_LINE_ARJONEGORO,KCI,,Commuter Line Arjonegoro,Ekonomi Lokal,2
+KA_EKONOMI_LOKAL_COMMUTER_LINE_SUPAS,KCI,,Commuter Line Supas,Ekonomi Lokal,2
+KA_EKONOMI_LOKAL_COMMUTER_LINE_JENGGALA,KCI,,Commuter Line Jenggala,Ekonomi Lokal,2
+KA_EKONOMI_LOKAL_PANDANWANGI,KAI,,Pandanwangi,Ekonomi Lokal,2
+KA_EKONOMI_LOKAL_KEDUNG_SEPUR,KAI,,Kedung Sepur,Ekonomi Lokal,2
+KA_EKONOMI_LOKAL_COMMUTER_LINE_PRAMEKS,KCI,,Commuter Line Prameks,Ekonomi Lokal,2
+KA_EKONOMI_LOKAL_BATARA_KRESNA,KAI,,Batara Kresna,Ekonomi Lokal,2
+KA_BANDARA_YIA_COMMUTER_LINE_YIA,KCI,,Commuter Line YIA,Bandara YIA,2
+KA_BANDARA_SMO_BANDARA_SMO,KAI,,Bandara SMO,Bandara SMO,2
+KA_EKONOMI_LOKAL_FEEDER_KA_FEEDER,KAI,,Ka Feeder,Ekonomi Lokal (Feeder),2
+KA_COMMUTER_LINE_DAOP_6_YK_COMMUTER_LINE_YOGYAKARTA,KCI,,Commuter Line Yogyakarta,Commuter Line Daop 6 YK,2
+KA_COMMUTER_LINE_BANDARA_SOETTA_COMMUTER_LINE_BST,KCI,,Commuter Line BST,Commuter Line Bandara Soetta,2
+KA_COMMUTER_LINE_DAOP_1_JAK_COMMUTER_LINE_BOGOR,KCI,,Commuter Line Bogor,Commuter Line Daop 1 Jak,2
+KA_COMMUTER_LINE_DAOP_1_JAK_COMMUTER_LINE_CIKARANG,KCI,,Commuter Line Cikarang,Commuter Line Daop 1 Jak,2
+KA_COMMUTER_LINE_DAOP_1_JAK_COMMUTER_LINE_RANGKASBITUNG,KCI,,Commuter Line Rangkasbitung,Commuter Line Daop 1 Jak,2
+KA_COMMUTER_LINE_DAOP_1_JAK_COMMUTER_LINE_TANGERANG,KCI,,Commuter Line Tangerang,Commuter Line Daop 1 Jak,2
+KA_COMMUTER_LINE_DAOP_1_JAK_COMMUTER_LINE_TANJUNGPRIUK,KCI,,Commuter Line Tanjungpriuk,Commuter Line Daop 1 Jak,2
+KA_BARANG_PARCEL_TENGAH,KAI,,Parcel Tengah,Barang,2
+KA_BARANG_PARCEL_UTARA,KAI,,Parcel Utara,Barang,2
+KA_BARANG_PARCEL_SELATAN,KAI,,Parcel Selatan,Barang,2
+KA_BARANG_KENLIMAS_CARGO,KAI,,Kenlimas Cargo,Barang,2
+KA_BARANG_BANTENG_CARGO,KAI,,Banteng Cargo,Barang,2
+KA_BARANG_AKSA_CARGO,KAI,,Aksa Cargo,Barang,2
+KA_BARANG_KALIMAS_CARGO,KAI,,Kalimas Cargo,Barang,2
+KA_BARANG_MASSAO_CARGO,KAI,,Massao Cargo,Barang,2
+KA_BARANG_PRIUKMAS_CARGO,KAI,,Priukmas Cargo,Barang,2
+KA_BARANG_LIMASDAN_CARGO,KAI,,Limasdan Cargo,Barang,2
+KA_BARANG_KALMAS,KAI,,Kalmas,Barang,2
+KA_BARANG_ABANGPRIUK_CARGO,KAI,,Abangpriuk Cargo,Barang,2
+KA_BARANG_KALINGGA_CARGO,KAI,,Kalingga Cargo,Barang,2
+KA_BARANG_BUNGPRIUK_CARGO,KAI,,Bungpriuk Cargo,Barang,2
+KA_BARANG_RONGGOPRIUK_CARGO,KAI,,Ronggopriuk Cargo,Barang,2
+KA_BARANG_MAWALO_TANKER,KAI,,Mawalo Tanker,Barang,2
+KA_BARANG_CILAWALU_TANKER,KAI,,Cilawalu Tanker,Barang,2
+KA_BARANG_MABET_TANKER,KAI,,Mabet Tanker,Barang,2
+KA_BARANG_GAMAO_TANKER,KAI,,Gamao Tanker,Barang,2
+KA_BARANG_BETMAKOLA_TANKER,KAI,,Betmakola Tanker,Barang,2
+KA_BARANG_BRAMNAMBO_SERVICE,KAI,,Bramnambo Service,Barang,2
+KA_BARANG_BRAMARJA_SERVICE,KAI,,Bramarja Service,Barang,2
+KA_BARANG_BUNGTALUN_SERVICE,KAI,,Bungtalun Service,Barang,2
+KA_BARANG_KARSOLO_SERVICE,KAI,,Karsolo Service,Barang,2
+KA_BARANG_KARACIBON_SERVICE,KAI,,Karacibon Service,Barang,2
+KA_BARANG_KALEM_SERVICE,KAI,,Kalem Service,Barang,2
+KA_BARANG_ARJAKRETEK_SERVICE,KAI,,Arjakretek Service,Barang,2
+KA_BARANG_CILACE_TRANS,KAI,,Cilace Trans,Barang,2
+KA_BARANG_KETANDAN,KAI,,Ketandan,Barang,2

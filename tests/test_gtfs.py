@@ -1,0 +1,309 @@
+"""The GTFS feed: every timetabled run a trip, every row a stop time.
+
+The rule tests build rows by hand, so each shows one rule. The last tests hold
+the committed feed, gtfs/*.txt and data/gtfs_java.zip, to the timetables it
+was built from, and run validate.py's structural check over it.
+"""
+import copy
+import csv
+import json
+import pathlib
+import zipfile
+
+import pytest
+
+from conftest import committed
+from scripts.build_gtfs import (DAILY, END, FAKULTATIF, FEED, START, assemble_shape,
+                                gtfs_time, route_id, row_km, run_from_record, service_id,
+                                stop_time_for, stop_times_for)
+from scripts.gapeka.timetables import Row, Run
+from scripts.validate import check_feed, seconds, stretches, validate_coords
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+
+PASS_ROW = Row('TES', 'Tandes', 115, 30060, 30060, 'pass', '')
+UNTIMED_PASS = Row('KDA', 'Kandangan', 115, None, None, 'untimed_pass', '')
+UNTIMED_STOP = Row('CTA', 'Citayam', 90, None, None, 'untimed_stop', '')
+STOP = Row('SMT', 'Semarang Tawang', 50, 40140, 40440, 'stop', '')
+# KA 1802 at Cisauk: arrives 23:59:00, departs 00:01:00, rolled past midnight.
+AFTER_MIDNIGHT = Row('CSK', 'Cisauk', 70, 86340, 86460, 'stop', '')
+
+
+def test_a_pass_cannot_be_boarded_or_left():
+    row = stop_time_for(PASS_ROW, (30060, 30060, False), 5.0)
+    assert (row['pickup_type'], row['drop_off_type']) == ('1', '1')
+    row = stop_time_for(UNTIMED_PASS, (30100, 30100, True), 6.0)
+    assert (row['pickup_type'], row['drop_off_type']) == ('1', '1')
+
+
+def test_an_untimed_stop_is_an_ordinary_stop():
+    row = stop_time_for(UNTIMED_STOP, (30100, 30100, True), 6.0)
+    assert (row['pickup_type'], row['drop_off_type']) == ('0', '0')
+
+
+def test_an_estimated_time_is_not_a_timepoint():
+    assert stop_time_for(UNTIMED_STOP, (30100, 30100, True), 6.0)['timepoint'] == '0'
+
+
+def test_a_printed_time_is_a_timepoint_and_is_written_as_printed():
+    row = stop_time_for(STOP, (40140, 40440, False), 300.0)
+    assert (row['arrival_time'], row['departure_time'], row['timepoint']) == \
+        ('11:09:00', '11:14:00', '1')
+
+
+def test_a_time_past_midnight_is_written_past_24_00():
+    row = stop_time_for(AFTER_MIDNIGHT, (86340, 86460, False), 20.0)
+    assert (row['arrival_time'], row['departure_time']) == ('23:59:00', '24:01:00')
+    assert gtfs_time(86400 + 15 * 60) == '24:15:00' and gtfs_time(90180) == '25:03:00'
+
+
+def test_national_route_ids_are_distinct_per_service():
+    assert route_id('Argo', 'ARGO SEMERU') != route_id('Argo', 'BIMA')
+    assert route_id('Argo', 'Argo Semeru') == 'KA_ARGO_ARGO_SEMERU'
+    assert route_id('Ekonomi Lokal (Feeder)', 'Ka Feeder') == 'KA_EKONOMI_LOKAL_FEEDER_KA_FEEDER'
+
+
+def test_a_fakultatif_row_gets_the_service_that_runs_on_no_day():
+    assert service_id({'no': '70F-67F', 'jenis': 'FAKULTATIF'}) == FAKULTATIF
+    assert service_id({'no': '32-33', 'jenis': 'REGULER'}) == DAILY
+
+
+def test_a_row_whose_class_and_number_disagree_fails():
+    with pytest.raises(ValueError):
+        service_id({'no': '75', 'jenis': 'FAKULTATIF'})
+    with pytest.raises(ValueError):
+        service_id({'no': '75F', 'jenis': 'REGULER'})
+
+
+def test_each_row_sits_where_its_segment_starts():
+    assert row_km(['A>B', 'B>C'], {'A>B': 1.25, 'B>C': 2.5}) == [0.0, 1.25, 3.75]
+
+
+LINES = {'A>B': [(-7.0, 110.0, 0.0), (-7.0, 110.01, 1.104)],
+         'B>C': [(-7.0, 110.01, 0.0), (-7.01, 110.01, 0.5), (-7.02, 110.01, 1.112)]}
+
+
+def test_a_shape_is_its_segments_end_to_end_counted_from_the_run_s_start():
+    assert assemble_shape(['A>B', 'B>C'], LINES) == [
+        (-7.0, 110.0, 0.0), (-7.0, 110.01, 1.104), (-7.01, 110.01, 1.604),
+        (-7.02, 110.01, 2.216)]
+
+
+def test_segments_that_do_not_meet_fail():
+    lines = {**LINES, 'B>C': [(-7.5, 110.0, 0.0), (-7.6, 110.0, 11.1)]}
+    with pytest.raises(ValueError):
+        assemble_shape(['A>B', 'B>C'], lines)
+
+
+def test_an_untimed_row_is_estimated_by_its_km_and_carries_it():
+    run = Run('9', 'Test', 'A', 'C', (
+        Row('A', 'A', 100, None, 36000, 'origin', ''),
+        Row('B', 'B', 100, None, None, 'untimed_stop', ''),
+        Row('C', 'C', None, 36600, None, 'destination', '')))
+    rows = stop_times_for(run, [0.0, 2.5, 10.0])
+    assert [(r['stop_sequence'], r['arrival_time'], r['departure_time'], r['timepoint'],
+             r['shape_dist_traveled']) for r in rows] == [
+        ('1', '10:00:00', '10:00:00', '1', '0.000'),
+        ('2', '10:02:30', '10:02:30', '0', '2.500'),
+        ('3', '10:10:00', '10:10:00', '1', '10.000')]
+    assert {r['trip_id'] for r in rows} == {'9'}
+
+
+def island_bbox():
+    path = ROOT / 'data' / 'regions.json'
+    if not path.exists():
+        committed(path, 'git checkout data/regions.json')
+    regions = json.loads(path.read_text(encoding='utf-8'))
+    return next(r['bbox'] for r in regions if r['id'] == 'java')
+
+
+def test_validate_accepts_coordinates_across_the_island():
+    assert validate_coords([('MER', -5.93, 106.0), ('KTG', -8.14, 114.40)],
+                           island_bbox()) == []
+
+
+def test_validate_rejects_a_stop_off_the_island():
+    # Padang, on Sumatra: a coordinate from the wrong island entirely.
+    assert len(validate_coords([('PD', -0.95, 100.35)], island_bbox())) == 1
+
+
+def tiny_feed():
+    """A feed of one trip, A to C past B, that check_feed() passes."""
+    return {
+        'agency.txt': [{'agency_id': 'KAI', 'agency_name': 'KAI', 'agency_url': 'https://x',
+                        'agency_timezone': 'Asia/Jakarta'}],
+        'stops.txt': [{'stop_id': c, 'stop_name': c, 'stop_lat': '-7.0', 'stop_lon': lon}
+                      for c, lon in (('A', '110.0'), ('B', '110.01'), ('C', '110.02'))],
+        'routes.txt': [{'route_id': 'R', 'agency_id': 'KAI', 'route_type': '2'}],
+        'trips.txt': [{'route_id': 'R', 'service_id': DAILY, 'trip_id': '9', 'shape_id': 's'}],
+        'stop_times.txt': [
+            {'trip_id': '9', 'arrival_time': a, 'departure_time': d, 'stop_id': c,
+             'stop_sequence': str(i), 'pickup_type': p, 'drop_off_type': p,
+             'shape_dist_traveled': km, 'timepoint': tp}
+            for i, (a, d, c, p, km, tp) in enumerate((
+                ('23:50:00', '23:50:00', 'A', '0', '0.000', '1'),
+                ('23:55:00', '23:55:00', 'B', '1', '1.104', '1'),
+                ('24:02:00', '24:02:00', 'C', '0', '2.208', '1')), 1)],
+        'calendar.txt': [{'service_id': DAILY, **{d: '1' for d in (
+            'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday')},
+            'start_date': START, 'end_date': END}],
+        'shapes.txt': [{'shape_id': 's', 'shape_pt_lat': '-7.0', 'shape_pt_lon': lon,
+                        'shape_pt_sequence': str(i), 'shape_dist_traveled': km}
+                       for i, (lon, km) in enumerate((('110.0', '0.000'), ('110.01', '1.104'),
+                                                      ('110.02', '2.208')), 1)],
+    }
+
+
+def test_a_sound_feed_has_no_errors():
+    assert check_feed(tiny_feed(), island_bbox()) == []
+
+
+def broken(change):
+    feed = copy.deepcopy(tiny_feed())
+    change(feed)
+    return check_feed(feed, island_bbox())
+
+
+def test_a_stop_sequence_out_of_order_fails():
+    def swap(feed):
+        st = feed['stop_times.txt']
+        st[1]['stop_sequence'], st[2]['stop_sequence'] = '3', '2'
+    assert any('out of order' in e for e in broken(swap))
+
+
+def test_a_time_going_backwards_fails():
+    def back(feed):
+        feed['stop_times.txt'][2]['arrival_time'] = '00:02:00'   # not rolled past 24:00
+    assert any('backwards' in e for e in broken(back))
+
+
+def test_a_departure_before_its_arrival_fails():
+    def early(feed):
+        feed['stop_times.txt'][1]['departure_time'] = '23:54:00'
+    assert any('departs before it arrives' in e for e in broken(early))
+
+
+def test_an_unknown_stop_fails():
+    def unknown(feed):
+        feed['stop_times.txt'][1]['stop_id'] = 'ZZ'
+    assert any('unknown stop ZZ' in e for e in broken(unknown))
+
+
+def test_a_trip_with_no_stop_times_fails():
+    def empty(feed):
+        feed['stop_times.txt'] = []
+    assert any('no stop times' in e for e in broken(empty))
+
+
+def test_a_distance_going_backwards_fails():
+    def back(feed):
+        feed['stop_times.txt'][2]['shape_dist_traveled'] = '1.000'
+    assert any('distance goes backwards' in e for e in broken(back))
+
+
+def test_speeds_are_taken_between_printed_times_only():
+    st = tiny_feed()['stop_times.txt']
+    st[1]['timepoint'] = '0'
+    [(kmh, tid, a, b, km, dt, limit)] = stretches(st, {('9', 1): 100, ('9', 2): 120})
+    assert (tid, a, b, dt, limit) == ('9', 'A', 'C', 720, 120)
+    assert kmh == pytest.approx(2.208 / 720 * 3600)
+
+
+# The committed feed.
+
+def read(name):
+    path = ROOT / 'gtfs' / name
+    if not path.exists():
+        committed(path, 'scripts/build_gtfs.py')
+    with open(path, encoding='utf-8') as fh:
+        return list(csv.DictReader(fh))
+
+
+@pytest.fixture(scope='module')
+def feed():
+    return {name: read(name) for name in FEED}
+
+
+@pytest.fixture(scope='module')
+def runs():
+    path = ROOT / 'data' / 'gapeka' / 'timetables.json'
+    if not path.exists():
+        committed(path, 'scripts/parse_gapeka.py')
+    return [run_from_record(r) for r in json.loads(path.read_text(encoding='utf-8'))['runs']]
+
+
+@pytest.fixture(scope='module')
+def by_trip(feed):
+    out = {}
+    for r in feed['stop_times.txt']:
+        out.setdefault(r['trip_id'], []).append(r)
+    return out
+
+
+def test_every_run_is_a_trip_and_every_row_a_stop_time(feed, runs, by_trip):
+    assert len(feed['trips.txt']) == len(runs) == 2089
+    assert len(feed['stop_times.txt']) == sum(len(run.rows) for run in runs) == 48685
+    for run in runs:
+        assert [r['stop_id'] for r in by_trip[run.no]] == [row.code for row in run.rows], run.no
+
+
+def test_every_printed_time_reaches_the_feed_unchanged(runs, by_trip):
+    for run in runs:
+        for row, st in zip(run.rows, by_trip[run.no]):
+            if row.kind.startswith('untimed'):
+                assert st['timepoint'] == '0', (run.no, row.code)
+                continue
+            assert st['timepoint'] == '1', (run.no, row.code)
+            if row.arr is not None:
+                assert seconds(st['arrival_time']) == row.arr, (run.no, row.code)
+            if row.dep is not None:
+                assert seconds(st['departure_time']) == row.dep, (run.no, row.code)
+
+
+def test_only_passes_are_shut_to_passengers(runs, by_trip):
+    for run in runs:
+        for row, st in zip(run.rows, by_trip[run.no]):
+            shut = '1' if row.kind in ('pass', 'untimed_pass') else '0'
+            assert (st['pickup_type'], st['drop_off_type']) == (shut, shut), (run.no, row.code)
+
+
+def test_fakultatif_runs_are_on_a_calendar_active_on_no_day(feed):
+    path = ROOT / 'data' / 'gapeka' / 'trains.json'
+    if not path.exists():
+        committed(path, 'scripts/parse_gapeka.py')
+    register = json.loads(path.read_text(encoding='utf-8'))['trains']
+    fakultatif = {no for t in register if t['jenis'] == 'FAKULTATIF' for no in t['runs']}
+    services = {t['trip_id']: t['service_id'] for t in feed['trips.txt']}
+    assert {no for no, s in services.items() if s == FAKULTATIF} == fakultatif
+    days = ('monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday')
+    calendar = {c['service_id']: c for c in feed['calendar.txt']}
+    assert [calendar[FAKULTATIF][d] for d in days] == ['0'] * 7
+    assert [calendar[DAILY][d] for d in days] == ['1'] * 7
+    assert calendar[DAILY]['start_date'] == '20261201'
+
+
+def test_each_stop_sits_on_a_point_of_its_trip_s_shape(feed, by_trip):
+    points = {}
+    for p in feed['shapes.txt']:
+        points.setdefault(p['shape_id'], {})[p['shape_dist_traveled']] = \
+            (p['shape_pt_lat'], p['shape_pt_lon'])
+    for t in feed['trips.txt']:
+        shape = points[t['shape_id']]
+        for st in by_trip[t['trip_id']]:
+            assert st['shape_dist_traveled'] in shape, (t['trip_id'], st['stop_id'])
+
+
+def test_the_committed_feed_passes_validation(feed):
+    assert check_feed(feed, island_bbox()) == []
+
+
+def test_the_published_zip_is_the_committed_feed():
+    path = ROOT / 'data' / 'gtfs_java.zip'
+    if not path.exists():
+        committed(path, 'scripts/package.py')
+    with zipfile.ZipFile(path) as z:
+        assert z.namelist() == list(FEED)
+        for name in FEED:
+            # A checkout may give gtfs/ CRLF line ends; the zip always has LF.
+            assert z.read(name) == (ROOT / 'gtfs' / name).read_bytes().replace(
+                b'\r\n', b'\n'), name

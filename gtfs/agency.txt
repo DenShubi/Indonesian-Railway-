@@ -1,2 +1,3 @@
 agency_id,agency_name,agency_url,agency_timezone,agency_lang
-KAIC,KAI Commuter,https://commuterline.id,Asia/Jakarta,id
+KAI,PT Kereta Api Indonesia (Persero),https://www.kai.id,Asia/Jakarta,id
+KCI,PT Kereta Commuter Indonesia,https://commuterline.id,Asia/Jakarta,id
