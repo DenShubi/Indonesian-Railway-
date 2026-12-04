@@ -62,10 +62,10 @@ KA_EKSEKUTIF_CAMPURAN_TEGAL_BAHARI,KAI,,Tegal Bahari,Eksekutif Campuran,2
 KA_EKSEKUTIF_CAMPURAN_KAMANDAKA,KAI,,Kamandaka,Eksekutif Campuran,2
 KA_EKSEKUTIF_CAMPURAN_JOGLOSEMARKERTO,KAI,,Joglosemarkerto,Eksekutif Campuran,2
 KA_EKSEKUTIF_CAMPURAN_KALIGUNG,KAI,,Kaligung,Eksekutif Campuran,2
-KA_EKSEKUTIF_CAMPURAN_BANYUBIRU,KAI,,Banyubiru,Eksekutif Campuran,2
+KA_EKSEKUTIF_CAMPURAN_BANYUBIRU,KAI,,Banyubiru (Eksekutif Campuran),Eksekutif Campuran,2
 KA_EKSEKUTIF_CAMPURAN_MUTIARA_TIMUR,KAI,,Mutiara Timur,Eksekutif Campuran,2
 KA_EKSEKUTIF_CAMPURAN_PANGRANGO,KAI,,Pangrango,Eksekutif Campuran,2
-KA_EKSEKUTIF_CAMPURAN_AMBARAWA,KAI,,Ambarawa,Eksekutif Campuran,2
+KA_EKSEKUTIF_CAMPURAN_AMBARAWA,KAI,,Ambarawa (Eksekutif Campuran),Eksekutif Campuran,2
 KA_EKSEKUTIF_CAMPURAN_BLORA_JAYA,KAI,,Blora Jaya,Eksekutif Campuran,2
 KA_EKSEKUTIF_CAMPURAN_LOGAWA,KAI,,Logawa,Eksekutif Campuran,2
 KA_EKONOMI_JARAK_JAUH_MAJAPAHIT,KAI,,Majapahit,Ekonomi Jarak Jauh,2
@@ -75,7 +75,7 @@ KA_EKONOMI_JARAK_JAUH_KERTAJAYA,KAI,,Kertajaya,Ekonomi Jarak Jauh,2
 KA_EKONOMI_JARAK_JAUH_JAKA_TINGKIR,KAI,,Jaka Tingkir,Ekonomi Jarak Jauh,2
 KA_EKONOMI_JARAK_JAUH_PROGO,KAI,,Progo,Ekonomi Jarak Jauh,2
 KA_EKONOMI_JARAK_JAUH_TAWANG_JAYA,KAI,,Tawang Jaya,Ekonomi Jarak Jauh,2
-KA_EKONOMI_JARAK_JAUH_AMBARAWA,KAI,,Ambarawa,Ekonomi Jarak Jauh,2
+KA_EKONOMI_JARAK_JAUH_AMBARAWA,KAI,,Ambarawa (Ekonomi Jarak Jauh),Ekonomi Jarak Jauh,2
 KA_EKONOMI_JARAK_JAUH_AIRLANGGA,KAI,,Airlangga,Ekonomi Jarak Jauh,2
 KA_EKONOMI_JARAK_JAUH_KAHURIPAN,KAI,,Kahuripan,Ekonomi Jarak Jauh,2
 KA_EKONOMI_JARAK_JAUH_PASUNDAN,KAI,,Pasundan,Ekonomi Jarak Jauh,2
@@ -87,7 +87,7 @@ KA_EKONOMI_JARAK_JAUH_TAWANGALUN,KAI,,Tawangalun,Ekonomi Jarak Jauh,2
 KA_EKONOMI_JARAK_JAUH_PROBOWANGI,KAI,,Probowangi,Ekonomi Jarak Jauh,2
 KA_EKONOMI_JARAK_JAUH_CIKURAY,KAI,,Cikuray,Ekonomi Jarak Jauh,2
 KA_EKONOMI_JARAK_JAUH_ARJUNO,KAI,,Arjuno,Ekonomi Jarak Jauh,2
-KA_EKONOMI_JARAK_JAUH_BANYUBIRU,KAI,,Banyubiru,Ekonomi Jarak Jauh,2
+KA_EKONOMI_JARAK_JAUH_BANYUBIRU,KAI,,Banyubiru (Ekonomi Jarak Jauh),Ekonomi Jarak Jauh,2
 KA_EKONOMI_LOKAL_SILIWANGI,KAI,,Siliwangi,Ekonomi Lokal,2
 KA_EKONOMI_LOKAL_COMMUTER_LINE_MERAK,KCI,,Commuter Line Merak,Ekonomi Lokal,2
 KA_EKONOMI_LOKAL_COMMUTER_LINE_WALAHAR,KCI,,Commuter Line Walahar,Ekonomi Lokal,2

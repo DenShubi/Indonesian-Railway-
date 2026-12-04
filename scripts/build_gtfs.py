@@ -225,6 +225,20 @@ def routes_of(trains: list[dict]) -> tuple[dict[str, dict], dict[str, str], dict
     return route_rows, agency_of, dict(operators)
 
 
+def long_names(route_rows: dict[str, dict]) -> dict[str, str]:
+    """Each route's long name: its service, and its category too where another
+    route has the same service name.
+
+    A route is a service within its category, so a name can recur: Ambarawa
+    and Banyubiru each run once as Eksekutif Campuran and once as Ekonomi
+    Jarak Jauh. That is valid GTFS, but two routes a rider cannot tell apart,
+    so those become "Ambarawa (Ekonomi Jarak Jauh)" and so on.
+    """
+    seen = Counter(t['service'].casefold() for t in route_rows.values())
+    return {rid: t['service'] if seen[t['service'].casefold()] == 1
+            else f"{t['service']} ({t['category']})" for rid, t in route_rows.items()}
+
+
 def trip_for(run: Run, train: dict, shape_id: str) -> dict[str, str]:
     """The run's trip: its route and calendar from its register row, and the
     name of the station it ends at as its headsign."""
@@ -279,6 +293,7 @@ def main() -> None:
                          + '\n'.join(f'  {p}' for p in problems))
 
     route_rows, agency_of, operators = routes_of(trains)
+    long_name = long_names(route_rows)
 
     shape_of: dict[tuple, str] = {}
     trips, stop_times, shapes = [], [], []
@@ -304,7 +319,7 @@ def main() -> None:
              'stop_lon': placed[c]['lon']} for c in used)),
         'routes.txt': write('routes.txt', (
             {'route_id': rid, 'agency_id': AGENCIES[agency_of[rid]][0], 'route_short_name': '',
-             'route_long_name': t['service'], 'route_desc': t['category'], 'route_type': 2}
+             'route_long_name': long_name[rid], 'route_desc': t['category'], 'route_type': 2}
             for rid, t in route_rows.items())),
         'trips.txt': write('trips.txt', trips),
         'stop_times.txt': write('stop_times.txt', stop_times),

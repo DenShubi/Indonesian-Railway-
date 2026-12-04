@@ -14,7 +14,8 @@ import pytest
 
 from conftest import committed
 from scripts.build_gtfs import (DAILY, END, FAKULTATIF, FEED, START, assemble_shape,
-                                gtfs_time, input_problems, route_id, routes_of, row_km,
+                                gtfs_time, input_problems, long_names, route_id, routes_of,
+                                row_km,
                                 run_from_record, service_id, stop_time_for, stop_times_for,
                                 trip_for)
 from scripts.gapeka.timetables import Row, Run
@@ -96,6 +97,24 @@ def test_a_register_row_with_no_runs_makes_no_route_and_an_unknown_operator_fail
     assert routes_of([register_row('R951', [])]) == ({}, {}, {})
     with pytest.raises(SystemExit, match='PT. Railink'):
         routes_of([register_row('1', ['1'], 'PT. Railink')])
+
+
+def test_routes_sharing_a_service_name_are_told_apart_by_class():
+    rows = {'KA_EKSEKUTIF_CAMPURAN_AMBARAWA': {'service': 'Ambarawa',
+                                               'category': 'Eksekutif Campuran'},
+            'KA_EKONOMI_JARAK_JAUH_AMBARAWA': {'service': 'AMBARAWA',
+                                               'category': 'Ekonomi Jarak Jauh'},
+            'KA_ARGO_ANGGREK': {'service': 'Anggrek', 'category': 'Argo'}}
+    assert long_names(rows) == {
+        'KA_EKSEKUTIF_CAMPURAN_AMBARAWA': 'Ambarawa (Eksekutif Campuran)',
+        'KA_EKONOMI_JARAK_JAUH_AMBARAWA': 'AMBARAWA (Ekonomi Jarak Jauh)',
+        'KA_ARGO_ANGGREK': 'Anggrek'}
+
+
+def test_no_two_committed_routes_share_a_long_name(feed):
+    names = [r['route_long_name'].casefold() for r in feed['routes.txt']]
+    assert len(names) == len(set(names)) == 144
+    assert 'banyubiru (ekonomi jarak jauh)' in names
 
 
 def test_a_trip_is_headed_for_the_station_it_ends_at():
