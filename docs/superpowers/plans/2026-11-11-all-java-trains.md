@@ -659,6 +659,8 @@ Start the `jtv-dev` preview and screenshot: the All Java view with trains across
 
 The opening claim and region table become every train on Java from GAPEKA 2026, valid from 1 December 2026. The data-source table names the 2026 PDF, where it came from, and the committed text cache. Record as known gaps: the inferred readings of `Ls` and `Berh Sb`; estimated times and how they are marked; the four empty-stock moves not drawn; the Wates/Kedundang erratum, with its evidence. Remove the three regional PDFs and the 2025 register from the data-source table, saying they were superseded.
 
+> **A decision for the user before the first push: run the test suite in CI?** Task 11 recommended adding `python -m pytest -q` to `.github/workflows/deploy.yml`, before the two verify steps. Today CI runs only `verify:geometry` and `verify:gapeka`, so none of the parser and topology rules, the fail-not-skip cache guards, or the carried-corridor and junction-split evidence is checked on push. It was not added, because several tests assert that a rebuild is **byte-identical** to the committed file (the bundle, `segments.txt`, the GTFS zip), and CI's Ubuntu may build with a different zlib, or newer `networkx` and `scipy` (`requirements.txt` pins only their floors), than the Windows machine that committed them. That could block a deploy for reasons unrelated to the data, and it cannot be checked without running CI. Put it to the user with that risk, and if they want it, pin the graph libraries in `requirements.txt` first.
+
 - [ ] **Step 5: Commit**
 
 ---
