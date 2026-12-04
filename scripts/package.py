@@ -18,19 +18,33 @@ from build_gtfs import FEED   # noqa: E402
 G = ROOT / 'gtfs'
 ZIP = ROOT / 'data' / 'gtfs_java.zip'
 STAMP = (2026, 12, 1, 0, 0, 0)    # the day GAPEKA 2026 takes effect
+UNIX = 3                          # ZipInfo.create_system: the made-on-Unix mark
+FILE_644 = 0o100644 << 16         # ZipInfo.external_attr: a regular file, rw-r--r--
+
+
+def zip_feed(src: pathlib.Path, dest: pathlib.Path, names=FEED) -> None:
+    """Zip `names` from `src` into `dest`, the same bytes wherever it runs.
+
+    Each entry is stamped STAMP, not the time it was zipped; its line ends
+    are LF, whether git checked the file out with CRLF or not; and it says it
+    was made on Unix, as a regular rw-r--r-- file. Left to itself, ZipInfo
+    marks an entry made on MS-DOS (0) on Windows and on Unix (3) elsewhere, so
+    one feed zipped to different bytes by platform.
+    """
+    with zipfile.ZipFile(dest, 'w', zipfile.ZIP_DEFLATED) as z:
+        for name in names:
+            info = zipfile.ZipInfo(name, date_time=STAMP)
+            info.compress_type = zipfile.ZIP_DEFLATED
+            info.create_system = UNIX
+            info.external_attr = FILE_644
+            z.writestr(info, (src / name).read_bytes().replace(b'\r\n', b'\n'))
 
 
 def main() -> None:
     missing = [name for name in FEED if not (G / name).exists()]
     if missing:
         raise SystemExit(f'gtfs/ lacks {", ".join(missing)}; run scripts/build_gtfs.py first')
-    with zipfile.ZipFile(ZIP, 'w', zipfile.ZIP_DEFLATED) as z:
-        for name in FEED:
-            # A fixed timestamp and LF line ends, so an unchanged feed zips to
-            # unchanged bytes, whether git checked it out with CRLF or not.
-            info = zipfile.ZipInfo(name, date_time=STAMP)
-            info.compress_type = zipfile.ZIP_DEFLATED
-            z.writestr(info, (G / name).read_bytes().replace(b'\r\n', b'\n'))
+    zip_feed(G, ZIP)
     print(f'packaged {ZIP.relative_to(ROOT)}: {ZIP.stat().st_size / 1e6:.2f} MB')
     for name in FEED:
         with open(G / name, encoding='utf-8') as fh:

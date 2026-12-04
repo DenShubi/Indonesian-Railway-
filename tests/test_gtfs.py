@@ -17,6 +17,7 @@ from scripts.build_gtfs import (DAILY, END, FAKULTATIF, FEED, START, assemble_sh
                                 gtfs_time, route_id, row_km, run_from_record, service_id,
                                 stop_time_for, stop_times_for)
 from scripts.gapeka.timetables import Row, Run
+from scripts.package import FILE_644, STAMP, UNIX, zip_feed
 from scripts.validate import check_feed, seconds, stretches, validate_coords
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -415,3 +416,37 @@ def test_the_published_zip_is_the_committed_feed():
             # A checkout may give gtfs/ CRLF line ends; the zip always has LF.
             assert z.read(name) == (ROOT / 'gtfs' / name).read_bytes().replace(
                 b'\r\n', b'\n'), name
+
+
+def tiny_gtfs(tmp_path, newline=b'\n'):
+    src = tmp_path / ('crlf' if newline == b'\r\n' else 'lf')
+    src.mkdir()
+    for name in FEED:
+        (src / name).write_bytes(newline.join([b'a,b', b'1,2', b'']))
+    return src
+
+
+def test_the_zip_is_the_same_bytes_on_any_platform(tmp_path, monkeypatch):
+    # ZipInfo marks an entry made on MS-DOS on Windows and on Unix elsewhere.
+    src = tiny_gtfs(tmp_path)
+    made = []
+    for platform in ('win32', 'linux'):
+        monkeypatch.setattr(zipfile.sys, 'platform', platform)
+        zip_feed(src, tmp_path / f'{platform}.zip')
+        made.append((tmp_path / f'{platform}.zip').read_bytes())
+    zip_feed(tiny_gtfs(tmp_path, b'\r\n'), tmp_path / 'crlf.zip')
+    assert made[0] == made[1] == (tmp_path / 'crlf.zip').read_bytes()
+
+
+def test_every_entry_is_stamped_and_marked_a_unix_file(tmp_path):
+    assert STAMP == (2026, 12, 1, 0, 0, 0) and UNIX == 3 and FILE_644 == 0o100644 << 16
+    zip_feed(tiny_gtfs(tmp_path), tmp_path / 'feed.zip')
+    path = ROOT / 'data' / 'gtfs_java.zip'
+    if not path.exists():
+        committed(path, 'scripts/package.py')
+    for zipped in (tmp_path / 'feed.zip', path):
+        with zipfile.ZipFile(zipped) as z:
+            for info in z.infolist():
+                assert (info.date_time, info.create_system, info.external_attr,
+                        info.compress_type) == (STAMP, UNIX, FILE_644, zipfile.ZIP_DEFLATED), \
+                    (zipped.name, info.filename)
