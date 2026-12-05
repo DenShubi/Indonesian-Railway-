@@ -6,6 +6,7 @@ import {
   FAMILIES,
   applyPanelClick,
   familyOf,
+  foldKey,
   lineGroups,
   routeFamily,
   renderLinePanel,
@@ -92,13 +93,13 @@ describe('the lines panel', () => {
   });
 
   it('opens and folds a group as asked, whatever its size', () => {
-    const html = renderLinePanel(NET, new View(NET), new Map([['Intercity', true], ['Commuter', false]]));
+    const html = renderLinePanel(NET, new View(NET), new Map([[foldKey(null, 'Intercity'), true], [foldKey(null, 'Commuter'), false]]));
     expect(chips(html)).toContain('KA_ARGO_ANGGREK');
     expect(chips(html)).not.toContain('KA_COMMUTER_LINE_DAOP_1_JAK_COMMUTER_LINE_BOGOR');
   });
 
   it('keeps the dot, name and count chip, coloured through --chip', () => {
-    const html = renderLinePanel(NET, new View(NET), new Map([['Commuter', true]]));
+    const html = renderLinePanel(NET, new View(NET), new Map([[foldKey(null, 'Commuter'), true]]));
     const bogor = REAL.routes['KA_COMMUTER_LINE_DAOP_1_JAK_COMMUTER_LINE_BOGOR'];
     expect(html).toContain(
       `class="chip is-on" style="--chip:${bogor.color}" data-action="line" ` +
@@ -111,7 +112,7 @@ describe('the lines panel', () => {
 
   it('counts FAKULTATIF runs, and lists their routes, only when they are shown', () => {
     const view = new View(NET);
-    const open = new Map(FAMILIES.map((f) => [f, true] as [string, boolean]));
+    const open = new Map(FAMILIES.map((f) => [foldKey(null, f), true] as [string, boolean]));
     expect(chips(renderLinePanel(NET, view, open))).not.toContain('KA_BARANG_KETANDAN');
     expect(renderLinePanel(NET, view, open)).toMatch(/data-action="fakultatif" aria-pressed="false"/);
     view.setFakultatif(true);
@@ -157,7 +158,7 @@ describe('the lines panel', () => {
   it('escapes a route name', () => {
     const b = { ...REAL, routes: { ...REAL.routes, KA_ARGO_ANGGREK: { ...REAL.routes['KA_ARGO_ANGGREK'], name: 'A<b>' } } };
     const net = buildNetwork(b);
-    expect(renderLinePanel(net, new View(net), new Map([['Intercity', true]]))).toContain('A&#60;b&#62;');
+    expect(renderLinePanel(net, new View(net), new Map([[foldKey(null, 'Intercity'), true]]))).toContain('A&#60;b&#62;');
   });
 });
 
@@ -231,6 +232,27 @@ describe('a click on the lines panel', () => {
     const view = new View(NET);
     expect(applyPanelClick(NET, view, new Map(), { action: 'region', region: 'bandung' })).toEqual({ kind: 'region', region: 'bandung' });
     expect(applyPanelClick(NET, view, new Map(), { action: 'region', region: '' })).toEqual({ kind: 'region', region: null });
+  });
+
+  it('keeps a fold to the region it was made in', () => {
+    const view = new View(NET);
+    const open = new Map<string, boolean>();
+    const fold = () => applyPanelClick(NET, view, open, { action: 'fold', family: 'Commuter' });
+    fold();
+    expect(heads(renderLinePanel(NET, view, open))[0]).toEqual(['Commuter', false]);
+    // Surabaya's only group is still open there.
+    view.setRegion('surabaya');
+    expect(heads(renderLinePanel(NET, view, open))).toEqual([['Commuter', true]]);
+    fold();
+    expect(heads(renderLinePanel(NET, view, open))).toEqual([['Commuter', false]]);
+    view.setRegion('bandung');
+    expect(heads(renderLinePanel(NET, view, open))[0]).toEqual(['Commuter', true]);
+    // Each region as it was left.
+    view.setRegion(null);
+    expect(heads(renderLinePanel(NET, view, open))[0]).toEqual(['Commuter', false]);
+    fold();
+    view.setRegion('surabaya');
+    expect(heads(renderLinePanel(NET, view, open))).toEqual([['Commuter', false]]);
   });
 
   it('ignores a family it does not list, and an unknown action', () => {

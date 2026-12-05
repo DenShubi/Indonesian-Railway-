@@ -84,11 +84,23 @@ export function lineGroups(net: Network, routes: readonly RouteId[]): LineGroup[
 }
 
 /**
- * Whether a group is open: as the viewer last left it, else by its size, except
- * that Commuter, the lines this map began with, always starts open.
+ * The fold state's key for a family in a region (null for the island): a
+ * group folded on All Java stays open in a region, where it may be the only one.
  */
-function isOpen(group: LineGroup, open: ReadonlyMap<string, boolean>): boolean {
-  return open.get(group.family) ?? (group.family === 'Commuter' || group.routes.length <= COLLAPSE_OVER);
+export function foldKey(region: RegionId | null, family: string): string {
+  return `${region ?? ''}|${family}`;
+}
+
+/**
+ * Whether a group is open in `region`: as the viewer last left it there, else
+ * by its size, except that Commuter, the lines this map began with, always
+ * starts open.
+ */
+function isOpen(group: LineGroup, region: RegionId | null, open: ReadonlyMap<string, boolean>): boolean {
+  return (
+    open.get(foldKey(region, group.family)) ??
+    (group.family === 'Commuter' || group.routes.length <= COLLAPSE_OVER)
+  );
 }
 
 /** A group's line count, as `on/all` where only some of its lines are on. */
@@ -98,8 +110,8 @@ function onCount(view: View, group: LineGroup): string {
 }
 
 /**
- * The panel's markup. `open` holds the groups the viewer has opened or folded;
- * the rest follow COLLAPSE_OVER.
+ * The panel's markup. `open` holds the groups the viewer has opened or folded,
+ * by foldKey(); the rest follow COLLAPSE_OVER.
  */
 export function renderLinePanel(net: Network, view: View, open: ReadonlyMap<string, boolean>): string {
   const parts: string[] = [];
@@ -118,7 +130,7 @@ export function renderLinePanel(net: Network, view: View, open: ReadonlyMap<stri
   parts.push('</div>');
 
   for (const group of lineGroups(net, view.routes())) {
-    const expanded = isOpen(group, open);
+    const expanded = isOpen(group, view.region, open);
     const anyOn = group.routes.some((id) => view.visible.has(id));
     const family = esc(group.family);
     parts.push(
@@ -201,7 +213,7 @@ export function applyPanelClick(
     return { kind: 'region', region: id === '' ? null : id };
   }
   if (action === 'fold' && group) {
-    open.set(family, !isOpen(group, open));
+    open.set(foldKey(view.region, family), !isOpen(group, view.region, open));
     return { kind: 'redraw', event: null };
   }
   if (action === 'group' && group) {
