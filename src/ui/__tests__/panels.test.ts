@@ -5,7 +5,7 @@ import { DAY, EST, EXPRESS, LOCAL, REAL, STOP, bundleOf, realTrip, trip } from '
 import { isShown, trainAt } from '../../sim/trains';
 import { renderStationPanel } from '../stationPanel';
 import { tooltipMarkup } from '../tooltip';
-import { ESTIMATE_NOTE } from '../times';
+import { ESTIMATE_NOTE, POSITION_NOTE } from '../times';
 import { renderNotRunning, renderTrainPanel } from '../trainPanel';
 import { renderLinePanel } from '../linePanel';
 import { View } from '../view';
@@ -219,6 +219,16 @@ describe('the departures board', () => {
       expect(board(later)).toContain('L10');
       expect(later.split(ESTIMATE_NOTE)).toHaveLength(2);
     });
+  });
+
+  it('marks a station whose position is estimated, and says why, once', () => {
+    const real = buildNetwork(REAL);
+    const karet = renderStationPanel(real, 'KAT', 8 * 3600);
+    expect(karet).toContain('<span class="muted">≈</span> Karet');
+    expect(karet.split(POSITION_NOTE)).toHaveLength(2);
+    const manggarai = renderStationPanel(real, 'MRI', 8 * 3600);
+    expect(manggarai).not.toContain(POSITION_NOTE);
+    expect(manggarai).not.toContain('<span class="muted">≈</span> Manggarai');
   });
 
   it('marks an estimated departure and explains the mark once', () => {

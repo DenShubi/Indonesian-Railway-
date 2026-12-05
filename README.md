@@ -86,7 +86,8 @@ bundle is 2.55 MB raw and about 0.55 MB gzipped, as GitHub Pages serves it.
   colour rather than turning into dashed chains of dots. Where a station's
   trains stop at more than one routing point (Brumbung, Solo Balapan, Cirebon
   Prujakan), it has a dot at each, under one name, so every dwelling train
-  stands on a dot.
+  stands on a dot. The eleven halts no source places are labelled with the
+  estimate mark, `≈ Karet`, and so are their departures boards.
 
 ## How it works
 
@@ -402,7 +403,8 @@ The pipeline's own tests run with `python -m pytest -q`, the app's with
     feature, name or km post places them, so each is put on the routed track
     between its nearest placed neighbours, spaced evenly where several are
     consecutive. Karet sits on 2.6 km of track between Sudirman Baru and Tanah
-    Abang. The bundle flags them; the map does not yet draw them differently.
+    Abang. Each is marked the way an estimated time is: its label reads
+    `≈ Karet`, and its departures board says once what the mark means.
 11. **The register contradicts itself on 5505-5506** (Commuter Line Cikarang). It
     prints 88.231 km for the Cikarang–Kampungbandan–Cikarang loop that 5517-5518,
     on the same stations (5505 also calls at Rawabebek), prints at 91.328. So it

@@ -4,7 +4,7 @@
 import { isEstimated, stopName, type BundleTrip, type Network, type StopCall, type StopCode } from '../data/bundle';
 import { isShown } from '../sim/trains';
 import { esc } from './html';
-import { estimateNote, timeMarkup } from './times';
+import { POSITION_NOTE, estimateNote, timeMarkup } from './times';
 
 const LIMIT = 10;
 const DAY = 86400;
@@ -47,6 +47,7 @@ export function renderStationPanel(
     .slice(0, LIMIT)
     .map(({ call }) => call);
 
+  const placed = !bundle.stops[code]?.e;
   const marked = shown.some((call) => isEstimated(call.trip.k[call.idx]));
   const rows = shown
     .map((call) => {
@@ -66,7 +67,7 @@ export function renderStationPanel(
 
   return `
     <div class="panel-head">
-      <span>${esc(stopName(bundle, code))} <span class="muted">${esc(code)}</span></span>
+      <span>${placed ? '' : '<span class="muted">≈</span> '}${esc(stopName(bundle, code))} <span class="muted">${esc(code)}</span></span>
       <button class="x" type="button" data-action="close" aria-label="Close">&times;</button>
     </div>
     <div class="detail-body">
@@ -76,5 +77,6 @@ export function renderStationPanel(
       </table>
       <p class="muted small">${calls.length} scheduled calls per day</p>
       ${estimateNote(marked)}
+      ${placed ? '' : `<p class="muted small">${POSITION_NOTE}</p>`}
     </div>`;
 }

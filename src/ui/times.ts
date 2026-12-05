@@ -10,6 +10,10 @@ import { formatClock } from '../sim/clock';
 export const ESTIMATE_NOTE =
   '≈ marks an estimated time: the timetable prints none for that stop, so it is placed by distance between the printed times either side.';
 
+/** What the mark on a station's name means, said once on its board. */
+export const POSITION_NOTE =
+  '≈ marks an estimated position: no source places this station, so it is drawn on the track between the nearest placed stations either side of it in the timetable.';
+
 /** A time of day as `20:09`, or `≈ 20:09` in the muted style where it is estimated. */
 export function timeMarkup(seconds: number, estimated: boolean): string {
   const text = formatClock(seconds, false);

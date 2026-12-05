@@ -9,6 +9,10 @@
  *
  * On the island, below zoom 9, only termini and junctions show: a dot per stop
  * at that scale turns every line into a dashed chain and hides its colour.
+ *
+ * The 11 halts no source places (Karet among them) sit on the track between
+ * their timetable neighbours; their labels read "≈ Karet", the mark an
+ * estimated time carries.
  */
 import type { Map as MapLibreMap } from 'maplibre-gl';
 import type { Feature, FeatureCollection, Point } from 'geojson';
@@ -143,6 +147,8 @@ interface StationProps {
   rank: StationRank;
   /** True on one dot per station, the one most of its trains stop at. */
   label: boolean;
+  /** True where no source places the station: its position is estimated. */
+  estimated: boolean;
 }
 
 export function stationFeatures(net: Network, corridors: Corridors): FeatureCollection<Point, StationProps> {
@@ -156,7 +162,7 @@ export function stationFeatures(net: Network, corridors: Corridors): FeatureColl
       features.push({
         type: 'Feature',
         geometry: { type: 'Point', coordinates: point },
-        properties: { code, name: stop.n, region: stop.g, rank, label: i === 0 },
+        properties: { code, name: stop.n, region: stop.g, rank, label: i === 0, estimated: stop.e === true },
       });
     });
   }
@@ -202,7 +208,8 @@ export function addStationLayers(map: MapLibreMap, net: Network): void {
     minzoom: 7,
     filter: stationFilter(new Set(), true) as never,
     layout: {
-      'text-field': ['get', 'name'],
+      // An estimated position carries the mark an estimated time does.
+      'text-field': ['case', ['get', 'estimated'], ['concat', '≈ ', ['get', 'name']], ['get', 'name']],
       'text-font': ['Noto Sans Bold'],
       'text-size': ['interpolate', ['linear'], ['zoom'], 9, 10, 14, 13],
       'text-offset': [0, 1.1],

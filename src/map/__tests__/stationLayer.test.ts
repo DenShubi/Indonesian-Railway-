@@ -180,3 +180,31 @@ describe('the station labels', () => {
     expect(sortKey('terminus')).toBeLessThan(sortKey('other'));
   });
 });
+
+describe('estimated stations', () => {
+  it('flags the dots of a station whose position is estimated, and no other', () => {
+    const features = stationFeatures(NET, CORRIDORS).features;
+    const flagged = new Set(features.filter((f) => f.properties.estimated).map((f) => f.properties.code));
+    const expected = new Set(Object.entries(REAL.stops).filter(([, s]) => s.e).map(([code]) => code));
+    expect(expected.size).toBe(11);
+    expect(flagged).toEqual(expected);
+    expect(flagged.has('KAT')).toBe(true);
+    expect(flagged.has('MRI')).toBe(false);
+  });
+
+  it('labels an estimated station with the mark an estimated time carries', () => {
+    const layers = new Map<string, { layout: Record<string, unknown> }>();
+    const map = { addSource: () => undefined, addLayer: (l: { id: string; layout: Record<string, unknown> }) => layers.set(l.id, l) };
+    addStationLayers(map as never, NET);
+    const spec = (latest as unknown as { layout_symbol: Record<string, never> }).layout_symbol['text-field'];
+    const field = expression.normalizePropertyExpression(
+      layers.get(STATION_LABEL_LAYER)!.layout['text-field'] as never,
+      'text-field',
+      spec,
+    );
+    const text = (name: string, estimated: boolean) =>
+      String(field.evaluate({ zoom: 10 }, { type: 1, properties: { name, estimated }, geometry: [] } as never));
+    expect(text('Karet', true)).toBe('≈ Karet');
+    expect(text('Manggarai', false)).toBe('Manggarai');
+  });
+});
