@@ -121,9 +121,9 @@ export class View {
     return secondsToNextDeparture(this.net, t, this.visible, this.options);
   }
 
-  /** A station's departures board at time of day `t`. */
+  /** A station's departures board at time of day `t`: the drawn runs only. */
   board(code: StopCode, t: number): string {
-    return renderStationPanel(this.net, code, t, this.options);
+    return renderStationPanel(this.net, code, t, (trip) => this.shows(trip));
   }
 
   /** Add the track layers to the map, drawn for this view. */

@@ -136,6 +136,20 @@ describe('the FAKULTATIF toggle', () => {
     expect(view.trains(at).map((s) => s.trip.n)).toContain(fak[0].n);
   });
 
+  it('lists on the departures board only the runs of the routes switched on', () => {
+    const view = new View(net);
+    view.setFakultatif(true);
+    expect(view.board('B', 0)).toContain('data-trip="2"');
+    view.toggleRoute('R');
+    // Route R's local is not drawn, so the board does not offer it.
+    expect(view.trains(900).map((s) => s.trip.n)).toEqual(['F']);
+    expect(view.board('B', 0)).not.toContain('data-trip="2"');
+    expect(view.board('B', 0)).toContain('data-trip="F"');
+    expect(view.board('B', 0)).toContain('1 scheduled calls per day');
+    view.toggleRoute('F');
+    expect(view.board('B', 0)).toContain('no scheduled calls');
+  });
+
   it('survives a change of region', () => {
     const view = new View(net);
     view.setFakultatif(true);

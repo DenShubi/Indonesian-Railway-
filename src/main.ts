@@ -121,19 +121,8 @@ async function boot(): Promise<void> {
       hud.setRegion(net.regions.find((r) => r.id === view.region) ?? null);
       fitRegion(900);
     },
-    lines() {
-      if (layersReady) view.drawTrack(map);
-    },
-    fakultatif() {
-      if (layersReady) view.drawTrack(map);
-      // A FAKULTATIF train just hidden is not "not running": let it go.
-      if (selection?.kind === 'train') {
-        const tripId = selection.tripId;
-        const trip = net.bundle.trips.find((candidate) => candidate.n === tripId);
-        if (trip && !view.shows(trip)) clearSelection();
-      }
-      renderDetail(true);
-    },
+    lines: viewChanged,
+    fakultatif: viewChanged,
   });
   hud.setRegion(net.regions.find((r) => r.id === view.region) ?? null);
 
@@ -180,7 +169,8 @@ async function boot(): Promise<void> {
       const tripId = selection.tripId;
       const state = selectedState();
       if (!state) {
-        // The train has finished its run, or its line was switched off.
+        // The train has finished its run, or not yet begun it. One whose line or
+        // FAKULTATIF runs were switched off is let go in viewChanged().
         const trip = net.bundle.trips.find((candidate) => candidate.n === tripId);
         const signature = `gone:${tripId}`;
         if (signature !== detailSignature || force) {
@@ -227,6 +217,21 @@ async function boot(): Promise<void> {
     renderDetail(true);
   }
 
+  /**
+   * After lines or FAKULTATIF runs were switched: redraw the track, let go of a
+   * selected train that is no longer drawn (a hidden train is not "not
+   * running"), and re-read an open departures board, which lists drawn runs only.
+   */
+  function viewChanged(): void {
+    if (layersReady) view.drawTrack(map);
+    if (selection?.kind === 'train') {
+      const tripId = selection.tripId;
+      const trip = net.bundle.trips.find((candidate) => candidate.n === tripId);
+      if (trip && !view.shows(trip)) clearSelection();
+    }
+    renderDetail(true);
+  }
+
   function clearSelection(): void {
     selection = null;
     follow = false;
@@ -270,10 +275,10 @@ async function boot(): Promise<void> {
       const tripId = target.dataset['trip'];
       if (!tripId) return;
       const trip = net.bundle.trips.find((candidate) => candidate.n === tripId);
-      if (trip) {
-        const state = trainAt(trip, assembleShape(net.bundle, trip), clock.time);
-        if (state) map.easeTo({ center: [state.lon, state.lat], zoom: 12.5, duration: 900 });
-      }
+      // The board lists drawn runs only; never select one that is not drawn.
+      if (!trip || !view.shows(trip)) return;
+      const state = trainAt(trip, assembleShape(net.bundle, trip), clock.time);
+      if (state) map.easeTo({ center: [state.lon, state.lat], zoom: 12.5, duration: 900 });
       selectTrain(tripId);
     }
   });

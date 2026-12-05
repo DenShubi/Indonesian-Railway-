@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { assembleShape, buildNetwork } from '../../data/bundle';
 import { isEstimated, isStop } from '../../data/bundle';
 import { DAY, EXPRESS, LOCAL, REAL, STOP, bundleOf, realTrip, trip } from '../../data/__tests__/fixtures';
-import { trainAt } from '../../sim/trains';
+import { isShown, trainAt } from '../../sim/trains';
 import { renderStationPanel } from '../stationPanel';
 import { tooltipMarkup } from '../tooltip';
 import { ESTIMATE_NOTE } from '../times';
@@ -146,7 +146,7 @@ describe('the departures board', () => {
   it('leaves out FAKULTATIF runs, as the map does, unless they are shown', () => {
     expect(board(renderStationPanel(net, 'B', 0))).toEqual(['2']);
     expect(renderStationPanel(net, 'B', 0)).toContain('1 scheduled calls per day');
-    expect(board(renderStationPanel(net, 'B', 0, { fakultatif: true }))).toEqual(['2', 'F2']);
+    expect(board(renderStationPanel(net, 'B', 0, (t) => isShown(t, { fakultatif: true })))).toEqual(['2', 'F2']);
   });
 
   it('lists no FAKULTATIF run at any real station by default', () => {

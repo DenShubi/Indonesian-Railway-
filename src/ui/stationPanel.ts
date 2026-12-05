@@ -1,8 +1,8 @@
 /**
  * Departures board for one station, read straight off the timetable.
  */
-import { isEstimated, stopName, type Network, type StopCall, type StopCode } from '../data/bundle';
-import { isShown, type Visibility } from '../sim/trains';
+import { isEstimated, stopName, type BundleTrip, type Network, type StopCall, type StopCode } from '../data/bundle';
+import { isShown } from '../sim/trains';
 import { estimateNote, timeMarkup } from './times';
 
 const LIMIT = 10;
@@ -24,13 +24,20 @@ function wait(call: StopCall, time: number): number {
  * multi-day freight (Kalitidu's 02:48, timetabled as 26:48) come after this
  * evening's rather than among them.
  *
- * It lists the runs the map shows: FAKULTATIF runs only when they are
- * shown (`options`, as given to activeTrains), so choosing a train on the board
- * never selects one that is not drawn.
+ * It lists only the runs the map draws, by `shows`: the View's own check
+ * (View.shows), which the trains and the track ask too, so a run of a route
+ * switched off, or a FAKULTATIF run while those are hidden, is neither listed
+ * nor counted, and choosing a train on the board never selects one that is not
+ * drawn. Without `shows`, every REGULER run is listed.
  */
-export function renderStationPanel(net: Network, code: StopCode, time: number, options: Visibility = {}): string {
+export function renderStationPanel(
+  net: Network,
+  code: StopCode,
+  time: number,
+  shows: (trip: BundleTrip) => boolean = (trip) => isShown(trip),
+): string {
   const { bundle } = net;
-  const calls = (net.callsByStop.get(code) ?? []).filter((call) => isShown(call.trip, options));
+  const calls = (net.callsByStop.get(code) ?? []).filter((call) => shows(call.trip));
   // Sorted by departure already, and the sort is stable: calls at one time of day
   // keep that order.
   const shown = calls
