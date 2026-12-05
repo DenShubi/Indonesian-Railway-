@@ -1,10 +1,13 @@
 import { describe, expect, it } from 'vitest';
+import { expression, latest } from '@maplibre/maplibre-gl-style-spec';
 import { contrast } from '../color';
 import { GROUND } from '../basemap';
 import type { Bundle, BundleTrip } from '../../data/bundle';
 import { EXPRESS, LOCAL, REAL, STOP, bundleOf, trip } from '../../data/__tests__/fixtures';
 import {
   CATEGORY_PRIORITY,
+  TRACK_CASING_LAYER,
+  addTrackLayers,
   casingColor,
   isLineView,
   segmentColor,
@@ -15,6 +18,27 @@ import {
 const COLORS = REAL.categories;
 const COMMUTER = 'Commuter Line Daop 1 Jak';
 const ALL = new Set(Object.keys(REAL.routes));
+
+/** A stand-in for the map, as in view.test.ts, that keeps the layers it is given. */
+function fakeMap() {
+  const layers = new Map<string, { paint: Record<string, unknown> }>();
+  const map = {
+    addSource: () => undefined,
+    getLayer: () => undefined,
+    addLayer: (layer: { id: string; paint: Record<string, unknown> }) => layers.set(layer.id, layer),
+  };
+  return { layers, map: map as never };
+}
+
+/** A line layer's paint property, evaluated as MapLibre would for a feature at a zoom. */
+function linePaint(value: unknown, name: string, zoom: number, properties: Record<string, unknown>): unknown {
+  const spec = (latest as unknown as { paint_line: Record<string, never> }).paint_line[name];
+  const result = expression.normalizePropertyExpression(value as never, name, spec).evaluate(
+    { zoom },
+    { type: 2, properties, geometry: [] } as never,
+  );
+  return typeof result === 'object' ? String(result) : result;
+}
 
 /** Two routes on A-B-C-D: an Argo express on R and a commuter local on L. */
 function twoRoutes(extra: BundleTrip[] = []): Bundle {
@@ -114,6 +138,17 @@ describe('the track features', () => {
     expect(new Set(own.features.map((f) => f.properties.color))).toEqual(new Set([REAL.routes[dhoho].color]));
   });
 
+  it('colours by category on the island whichever families alone are on', () => {
+    const intercity = ['Argo', 'Eksekutif', 'Eksekutif Campuran', 'Ekonomi Jarak Jauh'];
+    for (const categories of [intercity, ['Barang']]) {
+      const on = new Set(Object.keys(REAL.routes).filter((id) => categories.includes(REAL.routes[id].c)));
+      expect(on.size).toBeGreaterThan(1);
+      expect(isLineView(REAL, on), categories[0]).toBe(false);
+      const colors = new Set(trackFeatures(REAL, on).features.map((f) => f.properties.color));
+      for (const color of colors) expect(categories.map((c) => COLORS[c])).toContain(color);
+    }
+  });
+
   it('gives a selected single line its own colour, published or not', () => {
     const argo = Object.keys(REAL.routes).find((id) => REAL.routes[id].c === 'Argo')!;
     expect(isLineView(REAL, new Set([argo]))).toBe(true);
@@ -131,6 +166,24 @@ describe('the track features', () => {
     const ab = fc.features.find((f) => f.properties.segment === 'A>B')!;
     expect(ab.properties.color).toBe('#335577');
     expect(fc.features.find((f) => f.properties.segment === 'B>C')!.properties.color).toBe(b.routes['L'].color);
+  });
+});
+
+describe("a region's line colours both ways", () => {
+  it('draws a segment and its reverse in one colour, from the runs both ways', () => {
+    // L, the busier, runs A>B twice; M runs B>A once. Both are Surabaya's.
+    const b = bundleOf([
+      trip('1', ['A>B'], [[0, 0, 0, 'A', STOP], [600, 600, 10, 'B', STOP]], { r: 'L', c: 'Commuter Line' }),
+      trip('2', ['A>B'], [[900, 900, 0, 'A', STOP], [1500, 1500, 10, 'B', STOP]], { r: 'L', c: 'Commuter Line' }),
+      trip('3', ['B>A'], [[0, 0, 0, 'B', STOP], [600, 600, 10, 'A', STOP]], { r: 'M', c: 'Commuter Line' }),
+    ]);
+    b.segments['B>A'] = { c: [...b.segments['A>B'].c].reverse(), d: b.segments['A>B'].d };
+    b.routes['M'] = { name: 'Other', color: '#335577', c: 'Commuter Line', g: 'surabaya' };
+    const on = new Set(['L', 'M']);
+    expect(isLineView(b, on)).toBe(true);
+    const color = new Map(trackFeatures(b, on).features.map((f) => [f.properties.segment, f.properties.color]));
+    expect(color.get('A>B')).toBe(b.routes['L'].color);
+    expect(color.get('B>A')).toBe(b.routes['L'].color);
   });
 });
 
@@ -178,5 +231,20 @@ describe('the casing', () => {
     const fc = trackFeatures(REAL, new Set([jenggala]));
     for (const f of fc.features) expect(f.properties.casing).toBe(casingColor('#E9A13B'));
     for (const f of trackFeatures(REAL, ALL).features) expect(f.properties.casing).toBe('');
+  });
+
+  it("paints the casing layer in a line's own darker rim, or white faded out at region scale", () => {
+    const { layers, map } = fakeMap();
+    addTrackLayers(map, REAL, ALL);
+    const { paint } = layers.get(TRACK_CASING_LAYER)!;
+    const rim = casingColor('#E9A13B')!;
+    const white = linePaint('#ffffff', 'line-color', 8, {});
+    expect(linePaint(paint['line-color'], 'line-color', 8, { casing: '' })).toBe(white);
+    expect(linePaint(paint['line-color'], 'line-color', 8, { casing: rim })).toBe(linePaint(rim, 'line-color', 8, {}));
+    expect(linePaint(paint['line-color'], 'line-color', 8, { casing: rim })).not.toBe(white);
+    // The rim shows at every zoom; the white only as the view closes in.
+    for (const zoom of [6, 8, 11, 14]) expect(linePaint(paint['line-opacity'], 'line-opacity', zoom, { casing: rim })).toBe(1);
+    expect(linePaint(paint['line-opacity'], 'line-opacity', 8, { casing: '' })).toBe(0);
+    expect(linePaint(paint['line-opacity'], 'line-opacity', 11, { casing: '' })).toBeCloseTo(0.9);
   });
 });

@@ -1,8 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { featureFilter } from '@maplibre/maplibre-gl-style-spec';
+import { expression, featureFilter, latest } from '@maplibre/maplibre-gl-style-spec';
 import { buildNetwork, isStop, type Bundle } from '../../data/bundle';
 import { EXPRESS, LOCAL, PASS, REAL, STOP, bundleOf, trip } from '../../data/__tests__/fixtures';
-import { corridorsOf, stationFeatures, stationFilter, stationRank } from '../stationLayer';
+import {
+  STATION_LABEL_LAYER,
+  addStationLayers,
+  corridorsOf,
+  stationFeatures,
+  stationFilter,
+  stationRank,
+} from '../stationLayer';
 
 const NET = buildNetwork(REAL);
 const CORRIDORS = corridorsOf(REAL);
@@ -152,5 +159,24 @@ describe('what shows at which zoom', () => {
     const labels = stationFilter(new Set(), true);
     expect(shows(labels, 10, feature('other', '', true))).toBe(true);
     expect(shows(labels, 10, feature('other', '', false))).toBe(false);
+  });
+});
+
+describe('the station labels', () => {
+  it('places the labels of termini and junctions before the others', () => {
+    // A stand-in for the map that keeps the layers it is given.
+    const layers = new Map<string, { layout: Record<string, unknown> }>();
+    const map = { addSource: () => undefined, addLayer: (l: { id: string; layout: Record<string, unknown> }) => layers.set(l.id, l) };
+    addStationLayers(map as never, NET);
+    const spec = (latest as unknown as { layout_symbol: Record<string, never> }).layout_symbol['symbol-sort-key'];
+    const key = expression.normalizePropertyExpression(
+      layers.get(STATION_LABEL_LAYER)!.layout['symbol-sort-key'] as never,
+      'symbol-sort-key',
+      spec,
+    );
+    const sortKey = (rank: string) => key.evaluate({ zoom: 10 }, { type: 1, properties: { rank }, geometry: [] } as never);
+    // MapLibre places a lower sort key first, and it keeps its place in a collision.
+    expect(sortKey('junction')).toBeLessThan(sortKey('other'));
+    expect(sortKey('terminus')).toBeLessThan(sortKey('other'));
   });
 });
