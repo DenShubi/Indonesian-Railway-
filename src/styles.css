@@ -352,10 +352,13 @@ body.is-immersive #screen {
   width: 210px;
   max-height: calc(100% - 24px);
   overflow-y: auto;
-  /* The island's groups make the panel scroll; its scrollbar takes the right
-     padding's place, so the region picker keeps its width either way. */
+  /* The island's groups make the panel scroll; the gutter is kept either way,
+     so the region picker keeps its width. 4px on the right still clears the
+     edge where the scrollbar overlays the content. With a classic 12px bar the
+     content is 210 - 2 (border) - 12 - 4 - 12 = 180px, and the picker needs 178
+     for two a row: All Java 81 + Surabaya 93 + 4 gap. */
   scrollbar-gutter: stable;
-  padding: 12px 0 12px 12px;
+  padding: 12px 4px 12px 12px;
 }
 
 .regions {
