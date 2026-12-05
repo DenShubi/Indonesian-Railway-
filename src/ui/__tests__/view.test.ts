@@ -128,8 +128,12 @@ describe('the FAKULTATIF toggle', () => {
     const fak = NET.tripsByRoute.get(bogor)!.filter((t) => t.f);
     expect(fak).toHaveLength(13);
     for (const t of fak) expect(view.shows(t)).toBe(false);
+    // Drawn only once the toggle is on, though their route is on all along.
+    const at = (fak[0].k[0][1] + fak[0].k[fak[0].k.length - 1][0]) / 2;
+    expect(view.trains(at).map((s) => s.trip.n)).not.toContain(fak[0].n);
     view.setFakultatif(true);
     for (const t of fak) expect(view.shows(t)).toBe(true);
+    expect(view.trains(at).map((s) => s.trip.n)).toContain(fak[0].n);
   });
 
   it('survives a change of region', () => {

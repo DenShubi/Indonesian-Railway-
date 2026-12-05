@@ -54,6 +54,9 @@ describe('the tooltip', () => {
     expect(html).toContain('<span class="badge">Barang</span>');
     expect(html).not.toContain('Commuter');
     expect(html).toContain('Charlie <span class="muted">≈&nbsp;00:21</span>');
+    // Under way to Charlie, too.
+    const moving = trainAt(b.trips[0], assembleShape(b, b.trips[0]), 700)!;
+    expect(tooltipMarkup(b, moving)).toContain('Next stop:</span> Charlie <span class="muted">≈&nbsp;00:21</span>');
   });
 });
 
