@@ -164,6 +164,61 @@ export function renderLinePanel(net: Network, view: View, open: ReadonlyMap<stri
   return parts.join('');
 }
 
+/** A control's data attributes, as a click on the panel reads them. */
+export interface PanelControl {
+  action?: string;
+  family?: string;
+  route?: string;
+  region?: string;
+}
+
+/**
+ * What a click leads to: a region chosen, for the caller to show; or the panel
+ * to redraw, with the lines or the FAKULTATIF setting changed (`event`) or only
+ * a group folded (null); or nothing, for a control the panel does not handle.
+ */
+export type PanelOutcome =
+  | { kind: 'region'; region: RegionId | null }
+  | { kind: 'redraw'; event: 'lines' | 'fakultatif' | null }
+  | null;
+
+/**
+ * Apply a click on `control` to the view and the fold state, and say what
+ * follows. The DOM side, initLinePanel, only reads the control and acts on
+ * the outcome.
+ */
+export function applyPanelClick(
+  net: Network,
+  view: View,
+  open: Map<string, boolean>,
+  control: PanelControl,
+): PanelOutcome {
+  const { action = '', family = '', route = '' } = control;
+  const group = lineGroups(net, view.routes()).find((g) => g.family === family);
+
+  if (action === 'region') {
+    const id = control.region ?? '';
+    return { kind: 'region', region: id === '' ? null : id };
+  }
+  if (action === 'fold' && group) {
+    open.set(family, !isOpen(group, open));
+    return { kind: 'redraw', event: null };
+  }
+  if (action === 'group' && group) {
+    view.setRoutes(group.routes, !group.routes.some((id) => view.visible.has(id)));
+    return { kind: 'redraw', event: 'lines' };
+  }
+  if (action === 'line' && route) {
+    view.toggleRoute(route);
+    return { kind: 'redraw', event: 'lines' };
+  }
+  if (action === 'fakultatif') {
+    view.setFakultatif(!view.fakultatif);
+    return { kind: 'redraw', event: 'fakultatif' };
+  }
+  return null;
+}
+
 export interface LinePanel {
   /** Re-render, e.g. after the region changed. */
   refresh(): void;
@@ -198,35 +253,22 @@ export function initLinePanel(net: Network, view: View, on: LinePanelEvents): Li
   root.addEventListener('click', (event) => {
     const target = (event.target as HTMLElement).closest('[data-action]') as HTMLElement | null;
     if (!target || !root.contains(target)) return;
-    const action = target.dataset['action'] ?? '';
-    const family = target.dataset['family'] ?? '';
-    const route = target.dataset['route'] ?? '';
-    const group = lineGroups(net, view.routes()).find((g) => g.family === family);
-    const again = route
-      ? `[data-route="${CSS.escape(route)}"]`
-      : family
-        ? `[data-action="${action}"][data-family="${CSS.escape(family)}"]`
-        : `[data-action="${action}"]`;
-
-    if (action === 'region') {
-      const id = target.dataset['region'] ?? '';
-      on.region(id === '' ? null : id);
-    } else if (action === 'fold' && group) {
-      open.set(family, !isOpen(group, open));
-      render(again);
-    } else if (action === 'group' && group) {
-      view.setRoutes(group.routes, !group.routes.some((id) => view.visible.has(id)));
-      render(again);
-      on.lines();
-    } else if (action === 'line') {
-      view.toggleRoute(route);
-      render(again);
-      on.lines();
-    } else if (action === 'fakultatif') {
-      view.setFakultatif(!view.fakultatif);
-      render(again);
-      on.fakultatif();
+    const control: PanelControl = target.dataset;
+    const outcome = applyPanelClick(net, view, open, control);
+    if (!outcome) return;
+    if (outcome.kind === 'region') {
+      on.region(outcome.region);
+      return;
     }
+    const { action = '', family = '', route = '' } = control;
+    render(
+      route
+        ? `[data-route="${CSS.escape(route)}"]`
+        : family
+          ? `[data-action="${action}"][data-family="${CSS.escape(family)}"]`
+          : `[data-action="${action}"]`,
+    );
+    if (outcome.event) on[outcome.event]();
   });
 
   render();

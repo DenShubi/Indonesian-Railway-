@@ -1,7 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { buildNetwork } from '../../data/bundle';
 import { REAL } from '../../data/__tests__/fixtures';
-import { COLLAPSE_OVER, FAMILIES, familyOf, lineGroups, routeFamily, renderLinePanel } from '../linePanel';
+import {
+  COLLAPSE_OVER,
+  FAMILIES,
+  applyPanelClick,
+  familyOf,
+  lineGroups,
+  routeFamily,
+  renderLinePanel,
+} from '../linePanel';
 import { View } from '../view';
 
 const NET = buildNetwork(REAL);
@@ -150,5 +158,86 @@ describe('the lines panel', () => {
     const b = { ...REAL, routes: { ...REAL.routes, KA_ARGO_ANGGREK: { ...REAL.routes['KA_ARGO_ANGGREK'], name: 'A<b>' } } };
     const net = buildNetwork(b);
     expect(renderLinePanel(net, new View(net), new Map([['Intercity', true]]))).toContain('A&#60;b&#62;');
+  });
+});
+
+/** A group head's Show/Hide button, as its label and its aria-label. */
+function groupButton(html: string, family: string): [string, string] {
+  const m = html.match(new RegExp(`data-action="group" data-family="${family}" aria-label="([^"]*)">([^<]*)<`));
+  if (!m) throw new Error(`no ${family} button`);
+  return [m[2], m[1]];
+}
+
+describe('a click on the lines panel', () => {
+  it('folds and opens a group, and redraws the panel', () => {
+    const view = new View(NET);
+    const open = new Map<string, boolean>();
+    const fold = (family: string) => applyPanelClick(NET, view, open, { action: 'fold', family });
+    expect(fold('Intercity')).toEqual({ kind: 'redraw', event: null });
+    expect(heads(renderLinePanel(NET, view, open))).toContainEqual(['Intercity', true]);
+    expect(chips(renderLinePanel(NET, view, open))).toContain('KA_ARGO_ANGGREK');
+    fold('Intercity');
+    expect(heads(renderLinePanel(NET, view, open))).toContainEqual(['Intercity', false]);
+    fold('Commuter');
+    expect(heads(renderLinePanel(NET, view, open))).toContainEqual(['Commuter', false]);
+    // Folding changes no line.
+    expect(view.visible.size).toBe(125);
+  });
+
+  it('hides a group whose lines are on, and shows it again', () => {
+    const view = new View(NET);
+    const open = new Map<string, boolean>();
+    const commuter = lineGroups(NET, view.routes()).find((g) => g.family === 'Commuter')!.routes;
+    const group = () => applyPanelClick(NET, view, open, { action: 'group', family: 'Commuter' });
+    expect(group()).toEqual({ kind: 'redraw', event: 'lines' });
+    expect(commuter.filter((id) => view.visible.has(id))).toEqual([]);
+    expect(view.visible.size).toBe(125 - commuter.length);
+    group();
+    expect(commuter.every((id) => view.visible.has(id))).toBe(true);
+    // One line on is enough for the button to hide the group.
+    view.setRoutes(commuter, false);
+    view.toggleRoute(commuter[0]);
+    group();
+    expect(commuter.filter((id) => view.visible.has(id))).toEqual([]);
+  });
+
+  it("labels a group's button Hide while any of its lines is on, Show once none is", () => {
+    const view = new View(NET);
+    const open = new Map<string, boolean>();
+    expect(groupButton(renderLinePanel(NET, view, open), 'Freight')).toEqual(['Hide', 'Hide every Freight line']);
+    applyPanelClick(NET, view, open, { action: 'group', family: 'Freight' });
+    expect(groupButton(renderLinePanel(NET, view, open), 'Freight')).toEqual(['Show', 'Show every Freight line']);
+  });
+
+  it('switches one line', () => {
+    const view = new View(NET);
+    const bogor = 'KA_COMMUTER_LINE_DAOP_1_JAK_COMMUTER_LINE_BOGOR';
+    const line = () => applyPanelClick(NET, view, new Map(), { action: 'line', route: bogor });
+    expect(line()).toEqual({ kind: 'redraw', event: 'lines' });
+    expect(view.visible.has(bogor)).toBe(false);
+    line();
+    expect(view.visible.has(bogor)).toBe(true);
+  });
+
+  it('switches FAKULTATIF runs', () => {
+    const view = new View(NET);
+    expect(applyPanelClick(NET, view, new Map(), { action: 'fakultatif' })).toEqual({ kind: 'redraw', event: 'fakultatif' });
+    expect(view.fakultatif).toBe(true);
+    applyPanelClick(NET, view, new Map(), { action: 'fakultatif' });
+    expect(view.fakultatif).toBe(false);
+  });
+
+  it('hands a region, or the island, to the map', () => {
+    const view = new View(NET);
+    expect(applyPanelClick(NET, view, new Map(), { action: 'region', region: 'bandung' })).toEqual({ kind: 'region', region: 'bandung' });
+    expect(applyPanelClick(NET, view, new Map(), { action: 'region', region: '' })).toEqual({ kind: 'region', region: null });
+  });
+
+  it('ignores a family it does not list, and an unknown action', () => {
+    const view = new View(NET);
+    expect(applyPanelClick(NET, view, new Map(), { action: 'group', family: 'Wisata' })).toBeNull();
+    expect(applyPanelClick(NET, view, new Map(), { action: 'fold', family: 'Wisata' })).toBeNull();
+    expect(applyPanelClick(NET, view, new Map(), { action: 'close' })).toBeNull();
+    expect(view.visible.size).toBe(125);
   });
 });
