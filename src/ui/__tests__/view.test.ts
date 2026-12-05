@@ -150,6 +150,49 @@ describe('the FAKULTATIF toggle', () => {
     expect(view.board('B', 0)).toContain('no scheduled calls');
   });
 
+  it('does not switch back on a FAKULTATIF-only route the viewer hid', () => {
+    const view = new View(net);
+    view.setFakultatif(true);
+    view.toggleRoute('F');
+    view.setFakultatif(false);
+    view.setFakultatif(true);
+    expect(view.visible.has('F')).toBe(false);
+    expect(view.trains(900).map((s) => s.trip.n)).toEqual(['2']);
+    // Switched on again by hand, it comes and goes with the toggle once more.
+    view.toggleRoute('F');
+    view.setFakultatif(false);
+    expect(view.visible.has('F')).toBe(false);
+    view.setFakultatif(true);
+    expect(view.visible.has('F')).toBe(true);
+  });
+
+  it('keeps a FAKULTATIF-only route hidden with its group, until the group is shown', () => {
+    const view = new View(net);
+    // Hidden while FAKULTATIF runs are off, when it is not listed.
+    view.setRoutes(['R', 'F'], false);
+    view.setFakultatif(true);
+    expect(view.visible.has('F')).toBe(false);
+    // Shown again, it is on only while it has a run to show.
+    view.setFakultatif(false);
+    view.setRoutes(['R', 'F'], true);
+    expect([...view.visible]).toEqual(['R']);
+    view.setFakultatif(true);
+    expect(view.visible.has('F')).toBe(true);
+  });
+
+  it('forgets what the viewer hid when the region changes', () => {
+    const view = new View(net);
+    view.setFakultatif(true);
+    view.toggleRoute('F');
+    view.setRegion(null);
+    expect(view.visible.has('F')).toBe(true);
+    view.toggleRoute('F');
+    view.setRegion(null);
+    view.setFakultatif(false);
+    view.setFakultatif(true);
+    expect(view.visible.has('F')).toBe(true);
+  });
+
   it('survives a change of region', () => {
     const view = new View(net);
     view.setFakultatif(true);

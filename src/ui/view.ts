@@ -42,8 +42,13 @@ export function defaultVisible(net: Network, region: RegionId | null = null, opt
 export class View {
   /** The region shown, or null for All Java, the default. */
   region: RegionId | null;
-  /** Routes switched on. */
+  /** Routes switched on: always ones with a run to show. */
   readonly visible: Set<RouteId>;
+  /**
+   * Routes the viewer switched off, singly or with their group, since the
+   * region was chosen. The FAKULTATIF toggle never switches these back on.
+   */
+  private readonly hidden = new Set<RouteId>();
   private showFakultatif = false;
 
   constructor(
@@ -71,13 +76,15 @@ export class View {
   /** Show a region, or the island for null, with all of its routes on. */
   setRegion(region: RegionId | null): void {
     this.region = region;
+    this.hidden.clear();
     this.visible.clear();
     for (const id of defaultVisible(this.net, region, this.options)) this.visible.add(id);
   }
 
   /**
    * Show or hide FAKULTATIF runs. A route with only FAKULTATIF runs comes on
-   * with them and goes off without them; other routes stay as they are.
+   * with them, unless the viewer switched it off, and goes off without them;
+   * other routes stay as they are.
    */
   setFakultatif(on: boolean): void {
     if (on === this.showFakultatif) return;
@@ -86,23 +93,31 @@ export class View {
     for (const id of regionRoutes(this.net, this.region)) {
       const had = shownRuns(this.net, id, before).length > 0;
       const has = shownRuns(this.net, id, this.options).length > 0;
-      if (!had && has) this.visible.add(id);
+      if (!had && has && !this.hidden.has(id)) this.visible.add(id);
       if (had && !has) this.visible.delete(id);
     }
   }
 
   /** Switch one route; returns whether it is now on. */
   toggleRoute(id: RouteId): boolean {
-    if (this.visible.has(id)) this.visible.delete(id);
-    else this.visible.add(id);
+    this.setRoutes([id], !this.visible.has(id));
     return this.visible.has(id);
   }
 
-  /** Switch a set of routes all on or all off. */
+  /**
+   * Switch a set of routes all on or all off. Switched on, a route is drawn
+   * once it has a run to show: a FAKULTATIF-only route in a group shown while
+   * those runs are off comes on with them.
+   */
   setRoutes(ids: readonly RouteId[], on: boolean): void {
     for (const id of ids) {
-      if (on) this.visible.add(id);
-      else this.visible.delete(id);
+      if (on) {
+        this.hidden.delete(id);
+        if (shownRuns(this.net, id, this.options).length > 0) this.visible.add(id);
+      } else {
+        this.hidden.add(id);
+        this.visible.delete(id);
+      }
     }
   }
 

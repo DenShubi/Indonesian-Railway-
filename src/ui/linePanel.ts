@@ -217,7 +217,10 @@ export function applyPanelClick(
     return { kind: 'redraw', event: null };
   }
   if (action === 'group' && group) {
-    view.setRoutes(group.routes, !group.routes.some((id) => view.visible.has(id)));
+    // The whole family, with the FAKULTATIF-only routes not listed while those
+    // runs are off: a group hidden stays hidden when they come on.
+    const whole = lineGroups(net, regionRoutes(net, view.region)).find((g) => g.family === family)!;
+    view.setRoutes(whole.routes, !group.routes.some((id) => view.visible.has(id)));
     return { kind: 'redraw', event: 'lines' };
   }
   if (action === 'line' && route) {

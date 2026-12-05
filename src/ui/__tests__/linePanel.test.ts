@@ -255,6 +255,27 @@ describe('a click on the lines panel', () => {
     expect(heads(renderLinePanel(NET, view, open))).toEqual([['Commuter', false]]);
   });
 
+  it('keeps a group the viewer hid hidden when FAKULTATIF runs come on', () => {
+    const view = new View(NET);
+    const open = new Map<string, boolean>();
+    const click = (control: { action: string; family?: string }) => applyPanelClick(NET, view, open, control);
+    const freight = lineGroups(NET, NET.routeIds).find((g) => g.family === 'Freight')!.routes;
+    const ketandan = 'KA_BARANG_KETANDAN';
+    // Hidden while FAKULTATIF runs are off, when Ketandan is not even listed.
+    click({ action: 'group', family: 'Freight' });
+    click({ action: 'fakultatif' });
+    expect(freight.filter((id) => view.visible.has(id))).toEqual([]);
+    expect(groupButton(renderLinePanel(NET, view, open), 'Freight')[0]).toBe('Show');
+    // Shown again, Ketandan with it; hidden with the toggle on, it stays hidden
+    // when the toggle goes off and on.
+    click({ action: 'group', family: 'Freight' });
+    expect(view.visible.has(ketandan)).toBe(true);
+    click({ action: 'group', family: 'Freight' });
+    click({ action: 'fakultatif' });
+    click({ action: 'fakultatif' });
+    expect(freight.filter((id) => view.visible.has(id))).toEqual([]);
+  });
+
   it('ignores a family it does not list, and an unknown action', () => {
     const view = new View(NET);
     expect(applyPanelClick(NET, view, new Map(), { action: 'group', family: 'Wisata' })).toBeNull();
