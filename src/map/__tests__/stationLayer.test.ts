@@ -32,6 +32,28 @@ describe('station rank', () => {
     expect(stationRank('Z', corridors)).toBe('terminus');        // track ends there
   });
 
+  it('does not count a run that skips a station as a line of its own', () => {
+    // Andir, Cicayur, Cakung and Kranji: some runs' timetables leave out the
+    // station next door, so their segment library has a direct segment past
+    // it, the same track as the two segments either side of that station.
+    for (const code of ['AND', 'CC', 'CUK', 'KRI']) expect(stationRank(code, CORRIDORS), code).not.toBe('junction');
+    for (const code of ['KYA', 'MRI', 'JNG']) expect(stationRank(code, CORRIDORS), code).toBe('junction');
+  });
+
+  it('drops a direct segment as long as the way through the station it skips', () => {
+    const skip = (km: number) => {
+      const b = bundleOf([EXPRESS(), LOCAL()]);
+      // A to C without B: the same 20 km of track as A>B and B>C, or a chord.
+      b.segments['A>C'] = { c: [b.segments['A>B'].c[0], b.segments['B>C'].c[2]], d: [0, km] };
+      return corridorsOf(b);
+    };
+    expect(stationRank('C', skip(20.04))).toBe('other');
+    expect([...skip(20.04).neighbours.get('A')!]).toEqual(['B']);
+    // A chord 2 km shorter is a line of its own.
+    expect(stationRank('C', skip(18))).toBe('junction');
+    expect([...skip(18).neighbours.get('A')!].sort()).toEqual(['B', 'C']);
+  });
+
   it('keeps the island view to a hundred-odd stations', () => {
     const major = Object.keys(REAL.stops).filter((code) => stationRank(code, CORRIDORS) !== 'other');
     expect(major.length).toBeGreaterThan(80);

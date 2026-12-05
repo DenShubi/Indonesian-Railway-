@@ -28,24 +28,93 @@ export type StationRank = 'terminus' | 'junction' | 'other';
  * The corridors at each station: the stations its track leads to directly,
  * one per line out of it, from the segment library (a routing point counts as
  * its station), and whether runs begin or end there.
+ *
+ * A run whose timetable leaves out a station has a segment straight past it,
+ * over the same track as the segments either side of that station: Andir to
+ * Bandung past Ciroyom, Cakung to Kranji past Rawabebek. Such a segment is not
+ * a line of its own, so it is dropped (see skipsAStation).
  */
 export interface Corridors {
   neighbours: Map<StopCode, Set<StopCode>>;
   ends: Set<StopCode>;
 }
 
+/**
+ * How far, in km, the way through other stations may differ from a direct
+ * segment and still be the same track. On the committed bundle the five
+ * direct segments that skip a station match the way through it to within 4 m
+ * (both are routed over the same OpenStreetMap rails); the nearest way that
+ * does not match is 1.47 km off (Sidotopo-Surabaya Gubeng against the way by
+ * Surabaya Kota). 250 m sits well inside that gap, and is wider than the
+ * 50-70 m between a station's routing points at Solo Balapan and Cirebon
+ * Prujakan, so a path through such a station still matches.
+ */
+export const SKIP_TOLERANCE_KM = 0.25;
+
+const pairKey = (a: StopCode, b: StopCode) => (a < b ? `${a}|${b}` : `${b}|${a}`);
+
+/**
+ * Whether the way from `a` to `b` through other stations, not using the
+ * direct a-b link, is `km` long within SKIP_TOLERANCE_KM: a shortest-path
+ * search that stops past `km` and the tolerance.
+ */
+function skipsAStation(
+  a: StopCode,
+  b: StopCode,
+  km: number,
+  neighbours: Map<StopCode, Set<StopCode>>,
+  length: Map<string, number>,
+): boolean {
+  const limit = km + SKIP_TOLERANCE_KM;
+  const dist = new Map<StopCode, number>([[a, 0]]);
+  const done = new Set<StopCode>();
+  for (;;) {
+    let here: StopCode | null = null;
+    let best = Infinity;
+    for (const [code, d] of dist) {
+      if (!done.has(code) && d < best) {
+        here = code;
+        best = d;
+      }
+    }
+    if (here === null || best > limit) return false;
+    if (here === b) return Math.abs(best - km) <= SKIP_TOLERANCE_KM;
+    done.add(here);
+    for (const next of neighbours.get(here) ?? []) {
+      if (here === a && next === b) continue;
+      const d = best + length.get(pairKey(here, next))!;
+      if (d < (dist.get(next) ?? Infinity)) dist.set(next, d);
+    }
+  }
+}
+
 export function corridorsOf(bundle: Bundle): Corridors {
   const neighbours = new Map<StopCode, Set<StopCode>>();
+  // The track's length between two stations: the shortest segment either way.
+  const length = new Map<string, number>();
   const link = (a: StopCode, b: StopCode) => {
     let set = neighbours.get(a);
     if (!set) neighbours.set(a, (set = new Set()));
     set.add(b);
   };
-  for (const key of Object.keys(bundle.segments)) {
+  for (const [key, shape] of Object.entries(bundle.segments)) {
     const [from, to] = key.split('>').map(segmentStation);
     if (from === to) continue;
     link(from, to);
     link(to, from);
+    const pair = pairKey(from, to);
+    length.set(pair, Math.min(length.get(pair) ?? Infinity, shape.d[shape.d.length - 1]));
+  }
+  // A transitive reduction by distance, longest link first: a link skipping
+  // several stations goes while the shorter ones it skips, which carry the way
+  // round, are still there.
+  const links = [...length].sort((x, y) => y[1] - x[1] || (x[0] < y[0] ? -1 : 1));
+  for (const [pair, km] of links) {
+    const [a, b] = pair.split('|');
+    if (skipsAStation(a, b, km, neighbours, length)) {
+      neighbours.get(a)!.delete(b);
+      neighbours.get(b)!.delete(a);
+    }
   }
   const ends = new Set<StopCode>();
   for (const trip of bundle.trips) {
