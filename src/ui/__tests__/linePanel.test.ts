@@ -68,6 +68,22 @@ describe('line groups', () => {
     }
   });
 
+  it('lists a category of no known family after the five, by name', () => {
+    const b = {
+      ...REAL,
+      routes: {
+        ...REAL.routes,
+        KA_ARGO_ANGGREK: { ...REAL.routes['KA_ARGO_ANGGREK'], c: 'Wisata' },
+        KA_BARANG_KETANDAN: { ...REAL.routes['KA_BARANG_KETANDAN'], c: 'Istimewa' },
+      },
+    };
+    const net = buildNetwork(b);
+    const groups = lineGroups(net, net.routeIds);
+    expect(groups.map((g) => g.family)).toEqual([...FAMILIES, 'Istimewa', 'Wisata']);
+    expect(groups.at(-1)!.routes).toEqual(['KA_ARGO_ANGGREK']);
+    expect(groups.flatMap((g) => g.routes)).toHaveLength(net.routeIds.length);
+  });
+
   it('leaves out a family with no routes', () => {
     const groups = lineGroups(NET, NET.routeIdsByRegion.get('surabaya')!);
     expect(groups.map((g) => g.family)).toEqual(['Commuter']);

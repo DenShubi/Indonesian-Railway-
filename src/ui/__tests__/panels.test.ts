@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { assembleShape, buildNetwork, type Bundle } from '../../data/bundle';
 import { isEstimated, isStop } from '../../data/bundle';
-import { DAY, EXPRESS, LOCAL, REAL, STOP, bundleOf, realTrip, trip } from '../../data/__tests__/fixtures';
+import { DAY, EST, EXPRESS, LOCAL, REAL, STOP, bundleOf, realTrip, trip } from '../../data/__tests__/fixtures';
 import { isShown, trainAt } from '../../sim/trains';
 import { renderStationPanel } from '../stationPanel';
 import { tooltipMarkup } from '../tooltip';
@@ -47,6 +47,15 @@ describe('the tooltip', () => {
     const b = bundleOf([LOCAL()]);
     const state = trainAt(b.trips[0], assembleShape(b, b.trips[0]), 630)!;
     expect(tooltipMarkup(b, state)).toContain('Next stop:</span> Charlie');
+  });
+
+  it("marks the previous stop's time when it is estimated", () => {
+    // Under way from Charlie, whose time is estimated, to Delta.
+    const b = bundleOf([LOCAL()]);
+    const state = trainAt(b.trips[0], assembleShape(b, b.trips[0]), 1500)!;
+    const html = tooltipMarkup(b, state);
+    expect(html).toContain('Previous stop:</span> Charlie <span class="muted">≈&nbsp;00:22</span>');
+    expect(html).toContain('Next stop:</span> Delta <span>00:32</span>');
   });
 
   it('badges a run with its own category and marks an estimated time', () => {
@@ -188,6 +197,28 @@ describe('the departures board', () => {
     expect(board(renderStationPanel(net2, 'B', 23 * 3600))).toEqual(['late', 'overnight', 'early']);
     // At 00:10 the overnight run's call at 00:20 is next, not last.
     expect(board(renderStationPanel(net2, 'B', 600))).toEqual(['overnight', 'early', 'late']);
+  });
+
+  describe('with more calls than it lists', () => {
+    // Twelve locals a quarter of an hour apart; the last two estimated at Bravo.
+    const runs = Array.from({ length: 12 }, (_, i) =>
+      trip(`L${i}`, LOCAL().g, LOCAL().k.map((k, j) => [k[0] + 900 * i, k[1] + 900 * i, k[2], k[3], j === 1 && i >= 10 ? EST : STOP])),
+    );
+    const html = renderStationPanel(buildNetwork(bundleOf(runs)), 'B', 0);
+
+    it('lists the next ten', () => {
+      expect(board(html)).toEqual(['L0', 'L1', 'L2', 'L3', 'L4', 'L5', 'L6', 'L7', 'L8', 'L9']);
+      expect(html).toContain('12 scheduled calls per day');
+    });
+
+    it('explains the estimate mark only when a listed time carries it', () => {
+      expect(html).not.toContain('≈');
+      expect(html).not.toContain(ESTIMATE_NOTE);
+      // Later, one of the estimated calls is among the ten.
+      const later = renderStationPanel(buildNetwork(bundleOf(runs)), 'B', 900);
+      expect(board(later)).toContain('L10');
+      expect(later.split(ESTIMATE_NOTE)).toHaveLength(2);
+    });
   });
 
   it('marks an estimated departure and explains the mark once', () => {
