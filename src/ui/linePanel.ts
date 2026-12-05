@@ -47,6 +47,18 @@ export function familyOf(category: string): string {
   return FAMILY_OF[category] ?? category;
 }
 
+/**
+ * The family a route is listed under in the panel. Its category's, except that
+ * a local route named "Commuter Line ..." is listed under Commuter: the twelve
+ * published regional lines (and Merak) are "Ekonomi Lokal" in the register, but
+ * a reader looks for them by the name they ride under, and the regional views
+ * are titled Commuter Line. Their track still takes the Local colour.
+ */
+export function routeFamily(route: { name: string; c: string }): string {
+  const family = familyOf(route.c);
+  return family === 'Local' && route.name.startsWith('Commuter Line ') ? 'Commuter' : family;
+}
+
 export interface LineGroup {
   family: string;
   routes: RouteId[];
@@ -60,7 +72,7 @@ export interface LineGroup {
 export function lineGroups(net: Network, routes: readonly RouteId[]): LineGroup[] {
   const byFamily = new Map<string, RouteId[]>();
   for (const id of routes) {
-    const family = familyOf(net.bundle.routes[id].c);
+    const family = routeFamily(net.bundle.routes[id]);
     const list = byFamily.get(family);
     if (list) list.push(id);
     else byFamily.set(family, [id]);
@@ -74,9 +86,12 @@ function esc(text: string): string {
   return text.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
 }
 
-/** Whether a group is open: as the viewer last left it, else by its size. */
+/**
+ * Whether a group is open: as the viewer last left it, else by its size, except
+ * that Commuter, the lines this map began with, always starts open.
+ */
 function isOpen(group: LineGroup, open: ReadonlyMap<string, boolean>): boolean {
-  return open.get(group.family) ?? group.routes.length <= COLLAPSE_OVER;
+  return open.get(group.family) ?? (group.family === 'Commuter' || group.routes.length <= COLLAPSE_OVER);
 }
 
 /** A group's line count, as `on/all` where only some of its lines are on. */

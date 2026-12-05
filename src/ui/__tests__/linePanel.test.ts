@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { buildNetwork } from '../../data/bundle';
 import { REAL } from '../../data/__tests__/fixtures';
-import { FAMILIES, familyOf, lineGroups, renderLinePanel } from '../linePanel';
+import { COLLAPSE_OVER, FAMILIES, familyOf, lineGroups, routeFamily, renderLinePanel } from '../linePanel';
 import { View } from '../view';
 
 const NET = buildNetwork(REAL);
@@ -31,6 +31,17 @@ describe('category families', () => {
     expect(familyOf('Barang')).toBe('Freight');
   });
 
+  it('lists a local route by the Commuter Line name it rides under', () => {
+    const route = (name: string, c: string) => routeFamily({ name, c });
+    expect(route('Commuter Line Dhoho', 'Ekonomi Lokal')).toBe('Commuter');
+    expect(route('Commuter Line Merak', 'Ekonomi Lokal')).toBe('Commuter');
+    expect(route('Siliwangi', 'Ekonomi Lokal')).toBe('Local');
+    expect(route('Ka Feeder', 'Ekonomi Lokal (Feeder)')).toBe('Local');
+    expect(route('Commuter Line YIA', 'Bandara YIA')).toBe('Airport');
+    expect(route('Commuter Line BST', 'Commuter Line Bandara Soetta')).toBe('Airport');
+    expect(route('Commuter Line Bogor', 'Commuter Line Daop 1 Jak')).toBe('Commuter');
+  });
+
   it('keeps a category it does not know under its own name, after the five', () => {
     expect(familyOf('Wisata')).toBe('Wisata');
   });
@@ -44,13 +55,13 @@ describe('line groups', () => {
     for (const group of groups) {
       const order = group.routes.map((id) => NET.routeIds.indexOf(id));
       expect(order).toEqual([...order].sort((a, b) => a - b));
-      for (const id of group.routes) expect(familyOf(REAL.routes[id].c)).toBe(group.family);
+      for (const id of group.routes) expect(routeFamily(REAL.routes[id])).toBe(group.family);
     }
   });
 
   it('leaves out a family with no routes', () => {
     const groups = lineGroups(NET, NET.routeIdsByRegion.get('surabaya')!);
-    expect(groups.map((g) => g.family)).toEqual(['Local']);
+    expect(groups.map((g) => g.family)).toEqual(['Commuter']);
   });
 });
 
@@ -60,12 +71,15 @@ describe('the lines panel', () => {
     expect(heads(html)).toEqual([
       ['Commuter', true],
       ['Intercity', false],
-      ['Local', false],
+      ['Local', true],
       ['Airport', true],
       ['Freight', false],
     ]);
     // A folded group's chips are not built at all.
     expect(chips(html)).toContain('KA_COMMUTER_LINE_DAOP_1_JAK_COMMUTER_LINE_BOGOR');
+    // Commuter starts open though it has more lines than COLLAPSE_OVER.
+    expect(lineGroups(NET, NET.routeIds)[0].routes.length).toBeGreaterThan(COLLAPSE_OVER);
+    expect(chips(html)).toContain('KA_EKONOMI_LOKAL_COMMUTER_LINE_DHOHO');
     expect(chips(html)).not.toContain('KA_ARGO_ANGGREK');
   });
 
@@ -116,7 +130,7 @@ describe('the lines panel', () => {
     const view = new View(NET);
     view.setRegion('surabaya');
     const html = renderLinePanel(NET, view, new Map());
-    expect(heads(html)).toEqual([['Local', true]]);
+    expect(heads(html)).toEqual([['Commuter', true]]);
     expect(chips(html)).toEqual(NET.routeIdsByRegion.get('surabaya'));
     expect(html).not.toContain('data-action="fakultatif"');
   });
