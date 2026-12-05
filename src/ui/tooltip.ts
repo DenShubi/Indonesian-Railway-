@@ -4,16 +4,13 @@
  */
 import { isEstimated, stopName, type Bundle, type Network } from '../data/bundle';
 import { nextStopAfter, type TrainState } from '../sim/trains';
+import { esc } from './html';
 import { timeMarkup } from './times';
 
 export interface TrainTooltip {
   /** Place the card above (x, y), in pixels within the map canvas. */
   show(state: TrainState, x: number, y: number): void;
   hide(): void;
-}
-
-function esc(text: string): string {
-  return text.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
 }
 
 /** The card's contents for one train. */

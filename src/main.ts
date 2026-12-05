@@ -31,7 +31,7 @@ import { TrainLayer } from './map/trainLayer';
 import { initCab } from './ui/cab';
 import { initHud } from './ui/hud';
 import { initLinePanel } from './ui/linePanel';
-import { renderTrainPanel } from './ui/trainPanel';
+import { renderNotRunning, renderTrainPanel } from './ui/trainPanel';
 import { initTooltip } from './ui/tooltip';
 import { View } from './ui/view';
 
@@ -175,10 +175,7 @@ async function boot(): Promise<void> {
         const signature = `gone:${tripId}`;
         if (signature !== detailSignature || force) {
           detailEl.classList.remove('hidden');
-          detailEl.innerHTML =
-            `<div class="panel-head"><span>Train ${trip?.n ?? ''}</span>` +
-            `<button class="x" type="button" data-action="close" aria-label="Close">&times;</button></div>` +
-            `<div class="detail-body"><p class="status">Not running at this time of day.</p></div>`;
+          detailEl.innerHTML = renderNotRunning(trip?.n ?? '');
           detailSignature = signature;
         }
         return;

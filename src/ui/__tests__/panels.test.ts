@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { assembleShape, buildNetwork } from '../../data/bundle';
+import { assembleShape, buildNetwork, type Bundle } from '../../data/bundle';
 import { isEstimated, isStop } from '../../data/bundle';
 import { DAY, EXPRESS, LOCAL, REAL, STOP, bundleOf, realTrip, trip } from '../../data/__tests__/fixtures';
 import { isShown, trainAt } from '../../sim/trains';
 import { renderStationPanel } from '../stationPanel';
 import { tooltipMarkup } from '../tooltip';
 import { ESTIMATE_NOTE } from '../times';
-import { renderTrainPanel } from '../trainPanel';
+import { renderNotRunning, renderTrainPanel } from '../trainPanel';
+import { renderLinePanel } from '../linePanel';
+import { View } from '../view';
 
 /** The run numbers a departures board lists. */
 function board(html: string): string[] {
@@ -195,5 +197,54 @@ describe('the departures board', () => {
     expect(html).toContain('<span class="muted">≈&nbsp;00:22</span>');
     expect(html.split(ESTIMATE_NOTE)).toHaveLength(2);
     expect(renderStationPanel(buildNetwork(b), 'B', 0)).not.toContain('≈');
+  });
+});
+
+describe('bundle text in the markup', () => {
+  // Every name, number and category the panels print comes from the bundle.
+  const RAW = '<&">';
+  const SAFE = '&#60;&#38;&#34;&#62;';
+
+  /** The local on R, every piece of its text ending in RAW. */
+  function marked(): Bundle {
+    const local = LOCAL();
+    const b = bundleOf([trip(`2${RAW}`, local.g, local.k, { c: `Argo${RAW}`, h: `Delta${RAW}` })]);
+    for (const stop of Object.values(b.stops)) stop.n += RAW;
+    b.routes['R'] = { ...b.routes['R'], name: `Route${RAW}`, c: `Argo${RAW}`, color: `#123456${RAW}` };
+    return b;
+  }
+  const b = marked();
+  const net = buildNetwork(b);
+  const local = b.trips[0];
+  const at = (time: number) => trainAt(local, assembleShape(b, local), time)!;
+
+  function escaped(html: string, texts: string[]): void {
+    expect(html).not.toContain(RAW);
+    for (const text of texts) expect(html, text).toContain(`${text}${SAFE}`);
+  }
+
+  it('escapes it in the train panel', () => {
+    escaped(renderTrainPanel(net, at(700), 700, false), ['Alpha', 'Bravo', 'Charlie', 'Route', 'Argo', 'Delta', '2', '#123456']);
+    escaped(renderTrainPanel(net, at(630), 630, false), ['Bravo']);   // "At Bravo"
+  });
+
+  it('escapes it in the departures board', () => {
+    escaped(renderStationPanel(net, 'B', 0), ['Bravo', 'Route', 'Delta', '2', '#123456']);
+    escaped(renderStationPanel(net, 'D', 0), ['Delta']);   // "terminates (Delta)"
+  });
+
+  it('escapes it in the tooltip', () => {
+    escaped(tooltipMarkup(b, at(630)), ['Bravo', 'Charlie', 'Route', 'Argo', 'Delta', '2']);
+    escaped(tooltipMarkup(b, at(700)), ['Bravo', 'Charlie']);
+  });
+
+  it('escapes it in the lines panel', () => {
+    const view = new View(net);
+    // A category of no known family is listed under its own name.
+    escaped(renderLinePanel(net, view, new Map()), ['Route', 'Argo', '#123456']);
+  });
+
+  it('escapes it on the card of a train not running', () => {
+    escaped(renderNotRunning(`2${RAW}`), ['2']);
   });
 });

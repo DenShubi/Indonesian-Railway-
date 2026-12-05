@@ -13,6 +13,7 @@
  * only amount to telling a reader the project is unfinished.
  */
 import type { Network, RegionId, RouteId } from '../data/bundle';
+import { esc } from './html';
 import { regionRoutes, shownRuns, type View } from './view';
 
 /** The families the register's categories fall in, in the order they are listed. */
@@ -82,10 +83,6 @@ export function lineGroups(net: Network, routes: readonly RouteId[]): LineGroup[
   return order.filter((f) => byFamily.has(f)).map((family) => ({ family, routes: byFamily.get(family)! }));
 }
 
-function esc(text: string): string {
-  return text.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
-}
-
 /**
  * Whether a group is open: as the viewer last left it, else by its size, except
  * that Commuter, the lines this map began with, always starts open.
@@ -141,7 +138,7 @@ export function renderLinePanel(net: Network, view: View, open: ReadonlyMap<stri
       const route = net.bundle.routes[id];
       parts.push(
         `<button type="button" class="chip${view.visible.has(id) ? ' is-on' : ''}" ` +
-          `style="--chip:${route.color}" data-action="line" data-route="${esc(id)}">` +
+          `style="--chip:${esc(route.color)}" data-action="line" data-route="${esc(id)}">` +
           `<span class="chip-dot"></span><span class="chip-name">${esc(route.name)}</span>` +
           `<span class="chip-count">${shownRuns(net, id, view.options).length}</span></button>`,
       );

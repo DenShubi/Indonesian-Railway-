@@ -8,6 +8,7 @@
  */
 import { isEstimated, isStop, stopName, type Network } from '../data/bundle';
 import type { TrainState } from '../sim/trains';
+import { esc } from './html';
 import { estimateNote, timeMarkup } from './times';
 
 function relative(seconds: number): string {
@@ -29,8 +30,8 @@ export function renderTrainPanel(net: Network, state: TrainState, time: number, 
 
   const next = frames[state.nextIndex];
   const status = state.dwelling
-    ? `At <strong>${stopName(bundle, state.toStop)}</strong>`
-    : `Next stop <strong>${stopName(bundle, state.toStop)}</strong> ` +
+    ? `At <strong>${esc(stopName(bundle, state.toStop))}</strong>`
+    : `Next stop <strong>${esc(stopName(bundle, state.toStop))}</strong> ` +
       `<span class="muted">${timeMarkup(state.toArrival, isEstimated(next))} &middot; ${relative(state.toArrival - time)}</span>`;
 
   // The next stop is in the diagram, so its mark is explained with the rest.
@@ -51,22 +52,23 @@ export function renderTrainPanel(net: Network, state: TrainState, time: number, 
       return (
         `<li class="tl${done ? ' is-done' : ''}${current ? ' is-current' : ''}">` +
         `<span class="tl-dot"></span>` +
-        `<span class="tl-name">${stopName(bundle, code)}</span>` +
+        `<span class="tl-name">${esc(stopName(bundle, code))}</span>` +
         `<span class="tl-times">${times}<span class="small muted">${distance.toFixed(1)} km</span></span>` +
         `</li>`
       );
     })
     .join('');
 
+  const color = esc(route.color);
   return `
-    <div class="panel-head has-bar" style="--chip:${route.color}">
-      <span>${route.name} &middot; Train ${state.trip.n}</span>
+    <div class="panel-head has-bar" style="--chip:${color}">
+      <span>${esc(route.name)} &middot; Train ${esc(state.trip.n)}</span>
       <button class="x" type="button" data-action="close" aria-label="Close">&times;</button>
     </div>
-    <div class="detail-body" style="--chip:${route.color}">
-      <p class="headsign"><span class="badge">${state.trip.c}</span> for ${state.trip.h}</p>
+    <div class="detail-body" style="--chip:${color}">
+      <p class="headsign"><span class="badge">${esc(state.trip.c)}</span> for ${esc(state.trip.h)}</p>
       <p class="status">${status}</p>
-      <div class="progress"><span style="width:${progress.toFixed(1)}%;background:${route.color}"></span></div>
+      <div class="progress"><span style="width:${progress.toFixed(1)}%;background:${color}"></span></div>
       <p class="muted small">${state.distance.toFixed(1)} of ${last[2].toFixed(1)} km &middot;
         ${timeMarkup(frames[0][1], isEstimated(frames[0]))} &rarr; ${timeMarkup(last[0], isEstimated(last))}</p>
       <button class="btn btn-wide${follow ? ' is-active' : ''}" type="button" data-action="follow">
@@ -75,4 +77,13 @@ export function renderTrainPanel(net: Network, state: TrainState, time: number, 
       <ol class="timeline">${calls}</ol>
       ${estimateNote(marked)}
     </div>`;
+}
+
+/** The card of a selected train that is not out at this time of day. */
+export function renderNotRunning(n: string): string {
+  return (
+    `<div class="panel-head"><span>Train ${esc(n)}</span>` +
+    `<button class="x" type="button" data-action="close" aria-label="Close">&times;</button></div>` +
+    `<div class="detail-body"><p class="status">Not running at this time of day.</p></div>`
+  );
 }

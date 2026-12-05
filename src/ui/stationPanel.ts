@@ -3,6 +3,7 @@
  */
 import { isEstimated, stopName, type BundleTrip, type Network, type StopCall, type StopCode } from '../data/bundle';
 import { isShown } from '../sim/trains';
+import { esc } from './html';
 import { estimateNote, timeMarkup } from './times';
 
 const LIMIT = 10;
@@ -53,11 +54,11 @@ export function renderStationPanel(
       const terminus = call.trip.k[call.trip.k.length - 1][3];
       const isLast = call.idx === call.trip.k.length - 1;
       return (
-        `<tr data-action="select-train" data-trip="${call.trip.n}">` +
+        `<tr data-action="select-train" data-trip="${esc(call.trip.n)}">` +
         `<td class="time">${timeMarkup(call.departure, isEstimated(call.trip.k[call.idx]))}</td>` +
-        `<td class="route"><span class="chip-dot" style="--chip:${route.color}"></span>${route.name}</td>` +
-        `<td class="dest">${isLast ? `terminates (${stopName(bundle, terminus)})` : `for ${call.trip.h}`}</td>` +
-        `<td class="num">${call.trip.n}</td>` +
+        `<td class="route"><span class="chip-dot" style="--chip:${esc(route.color)}"></span>${esc(route.name)}</td>` +
+        `<td class="dest">${isLast ? `terminates (${esc(stopName(bundle, terminus))})` : `for ${esc(call.trip.h)}`}</td>` +
+        `<td class="num">${esc(call.trip.n)}</td>` +
         `</tr>`
       );
     })
@@ -65,7 +66,7 @@ export function renderStationPanel(
 
   return `
     <div class="panel-head">
-      <span>${stopName(bundle, code)} <span class="muted">${code}</span></span>
+      <span>${esc(stopName(bundle, code))} <span class="muted">${esc(code)}</span></span>
       <button class="x" type="button" data-action="close" aria-label="Close">&times;</button>
     </div>
     <div class="detail-body">
