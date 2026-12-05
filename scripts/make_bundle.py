@@ -88,7 +88,7 @@ PSEUDO_REGIONS = ('java',)
 # ---------------------------------------------------------------------------
 # The palette, in one place.
 #
-# Colours are declared in OKLCH, as the app's own are (README, "Design"), and
+# Colours are declared in OKLCH, as the app's own are (src/styles.css), and
 # compared in OKLab, where distance is close to how different two colours look.
 #
 # Every colour this build makes holds 3:1 (WCAG 2.1, 1.4.11, non-text contrast)

@@ -21,9 +21,10 @@ export const FAMILIES = ['Commuter', 'Intercity', 'Local', 'Airport', 'Freight']
 
 /**
  * Each register category's family, as the palette (CATEGORY_ARC in
- * scripts/make_bundle.py) and the track's CATEGORY_PRIORITY have them. The
- * twelve published regional lines are "Ekonomi Lokal" in the register, so
- * they are Local here, the family of the colour their track takes on the island.
+ * scripts/make_bundle.py) and the track's CATEGORY_PRIORITY have them. Eleven
+ * of the twelve published regional lines, and Merak, are "Ekonomi Lokal" in the
+ * register, so their category is Local, the family of the colour their track
+ * takes on the island; routeFamily lists them under Commuter in the panel.
  */
 const FAMILY_OF: Record<string, (typeof FAMILIES)[number]> = {
   'Commuter Line Daop 1 Jak': 'Commuter',
