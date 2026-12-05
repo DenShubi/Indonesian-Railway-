@@ -1,18 +1,26 @@
 # Indonesian Railway Visualizer
 
-A 3D map of Indonesian commuter trains, animated from the published timetables —
+A 3D map of every train on Java, animated from the published timetables —
 inspired by [Mini Tokyo 3D](https://minitokyo3d.com/), built on a stack that needs
 no API keys and costs nothing to run.
 
-Three KAI Commuter networks, switchable in the app: **137 daily trips on 12 lines
-through 120 stations**, running over real OpenStreetMap rail alignments and checked
-against the official GAPEKA 2025 register.
+The source is **GAPEKA 2026**, the national train-path timetable for Java (decree
+KP-DJKA 116/2026 of the Directorate General of Railways), **valid from 1 December
+2026**. It prints every train station by station, and the map draws all of it:
+**2,089 timetabled runs**, covering 1,811 of the register's 1,815 trains —
+commuter, intercity, local, airport and freight — through **466 stations**, over
+real OpenStreetMap track. Every printed time is hit exactly.
 
-| Region | Lines | Trips |
+The app opens on **All Java**, titled *Every Train on Java*. The three KAI
+Commuter networks it started with are still one click away, each looking as it
+always did:
+
+| View | Lines | Runs |
 | --- | --- | --- |
-| **Surabaya** (Wilayah 8) | Dhoho, Penataran, Supas, Arjonegoro, Jenggala, Blorasura | 47 |
+| **All Java** (default) | 144 routes: Commuter 18, Intercity 89, Local 5, Airport 3, Freight 29 | 2,089 (135 FAKULTATIF) |
+| **Surabaya** (Wilayah 8) | Dhoho, Penataran, Supas, Arjonegoro, Jenggala, Blorasura | 70 |
 | **Bandung** (Wilayah 2) | Bandung Raya, Garut, Walahar, Jatiluhur | 58 |
-| **Yogyakarta** (Wilayah 6) | Yogyakarta, Prameks | 32 |
+| **Yogyakarta** (Wilayah 6) | Yogyakarta, Prameks | 44 (7 FAKULTATIF) |
 
 > **Scheduled positions, not live GPS.** No public realtime feed exists for these
 > networks, so trains are placed from the published timetable. Where a train is drawn
@@ -30,33 +38,78 @@ Then open the URL Vite prints. Other scripts:
 ```bash
 npm run build            # typecheck + production build into dist/
 npm run preview          # serve the production build
-npm run verify:geometry  # sanity-check the animation bundle
-npm run verify:gapeka    # cross-check the feed against GAPEKA 2025
+npm run check            # typecheck only
+npm test                 # the TypeScript tests (vitest)
+npm run test:py          # the pipeline's tests (python -m pytest -q)
+npm run verify:geometry  # the bundle's structure: segments, trips, keyframes
+npm run verify:gapeka    # GAPEKA 2026 against itself, and the bundle against it
 ```
 
 `npm run dev` and `npm run build` both copy `data/bundle.json` into `public/data/`
-first, so the Python pipeline's output stays the single source of truth.
+first, so the Python pipeline's output stays the single source of truth. The
+bundle is 2.55 MB raw and about 0.55 MB gzipped, as GitHub Pages serves it.
+
+## What you see
+
+- **All Java** is the default view, headed *Every Train on Java*. The region
+  picker in the lines panel switches to Surabaya, Bandung or Yogyakarta, each
+  headed with its own Commuter Line name and listing only its published lines.
+- **The lines panel groups routes by family**: Commuter, Intercity, Local,
+  Airport and Freight, each foldable, with a colour dot, name and run count per
+  line. The Commuter Line routes are listed under Commuter by the name they ride
+  under, although the register files most of the regional ones (and Merak) as
+  *Ekonomi Lokal*; their track still takes the Local colour on the island.
+  Commuter always starts open, any other group with more than twelve lines
+  starts folded, and a fold you make is remembered per view.
+- **FAKULTATIF runs are hidden by default.** They are paths GAPEKA reserves so a
+  train may run on days the document does not name. A toggle in the lines panel
+  shows them; a line you switched off stays off when they come on.
+- **A pass is never a call.** An express runs through the stations it passes
+  without braking, and they appear neither on the station's departures board nor
+  in the train's route diagram, which lists stops only.
+- **`≈` marks an estimated time**, drawn in the muted style: the timetable
+  prints no time for that row, so one is placed by distance between the printed
+  times either side (see *Known gaps*). The train card and the departures board
+  each say once what the mark means.
+- **Track is coloured by category.** On the island, each piece of track takes
+  the colour of the highest-priority category among the visible runs on it —
+  commuter, then intercity, local and airport — and freight-only track is a
+  neutral grey (`#73787f`). With a region or a single line selected, every
+  segment takes its own line's colour, and the twelve published regional lines
+  keep the colours they have always had. Every colour the build makes holds 3:1
+  (WCAG 2.1, 1.4.11) against the map's land and the panels' ink. Four published
+  lines do not — Jenggala, Garut, Penataran and Supas — and keep their colours
+  over a casing in a darker shade of themselves, at 3.5:1.
+- **Stations are ranked** junction (three or more lines leave it), terminus
+  (runs begin or end there, or the track does) or other. In the island view,
+  below zoom 9, only termini and junctions are drawn, so the lines keep their
+  colour rather than turning into dashed chains of dots. Where a station's
+  trains stop at more than one routing point (Brumbung, Solo Balapan, Cirebon
+  Prujakan), it has a dot at each, under one name, so every dwelling train
+  stands on a dot.
 
 ## How it works
 
 | Piece | What it does |
 | --- | --- |
-| `src/data/bundle.ts` | Loads `bundle.json`, indexes trips by route and calls by station, and snaps every station onto the track |
+| `src/data/bundle.ts` | Loads `bundle.json`, assembles each trip's line from the shared segments, and indexes trips by route and stops (never passes) by station |
 | `src/sim/clock.ts` | Time-of-day cursor in Asia/Jakarta: play/pause, 1x–300x, scrub, back to live |
-| `src/sim/trains.ts` | Which trains are running and where, with eased acceleration between stops |
+| `src/sim/trains.ts` | Which trains are running and where; the motion model below |
 | `src/map/basemap.ts` | MapLibre GL JS on OpenFreeMap's keyless vector tiles, flattened to greys so the railway is the only colour |
-| `src/map/trackLayer.ts` | Trip shapes as coloured lines, below the building extrusions |
+| `src/map/trackLayer.ts` | The segment library as coloured lines, by category or by line, below the building extrusions |
+| `src/map/stationLayer.ts` | Station dots and labels, ranked junction, terminus or other |
 | `src/map/trainLayer.ts` | A three.js custom layer: the whole fleet as one `InstancedMesh`, one draw call |
 | `src/map/daylight.ts` | Time of day as a single wash over the view: blue at night, warm at either end of the day |
 | `src/ui/cab.ts` | The two headlights: one shows the lines panel, one folds the cab away so the map has the window |
-| `src/ui/linePanel.ts` | Region switcher and the per-line chips for the chosen network |
+| `src/ui/view.ts` | What the viewer has chosen: region, lines, FAKULTATIF; every layer asks it |
+| `src/ui/linePanel.ts` | Region switcher, the line families and the FAKULTATIF toggle |
 | `src/ui/tooltip.ts` | The hover card over a train: line, service, last stop and next |
 | `src/ui/` | Header clock, train detail card, station departures board |
 
 ### The shell is a train front
 
 The page is drawn as the front of a commuter train: a destination board across the
-top with the line name centred on it like a headboard, a windscreen that holds the
+top with the view's name centred on it like a headboard, a windscreen that holds the
 map, and an apron below carrying the controls between two headlights. The left
 headlight shows and hides the lines panel; the right one folds the cab away so the
 map has the whole window, with a small button in the corner to bring it back. It
@@ -85,10 +138,35 @@ at midday - so a 03:00 run reads differently from a midday one. Following a trai
 eases the camera onto it and then circles it at about one turn every four minutes;
 both the ease and the circling are dropped under `prefers-reduced-motion`.
 
-Trains are positioned by distance along a shape, not by interpolating between station
-coordinates, so they follow the real curve of the line. Between two stops the distance
-is eased (`smoothstep`), so a train pulls away from a platform and brakes into the next
-one while still hitting every published time exactly.
+### How trains move
+
+Trains are positioned by distance along their track, not by interpolating between
+station coordinates, so they follow the real curve of the line. Every timetable row
+is a keyframe — time, km, station, and whether it is a pass and whether its time
+is estimated.
+
+From one stop to the next, km over time is a **monotone cubic (Fritsch-Carlson,
+the PCHIP of numerical libraries) through every keyframe**, standing still at
+stops. Each stop has an ease knot `EASE_KM` (2 km) from it, or half the piece
+where that is shorter, so a train pulls away
+and brakes over the same uniform 2 km as a simple trapezoid would, and a
+stop-to-stop stretch with no pass moves exactly as that trapezoid. At a pass the
+speed is the weighted harmonic mean of the average speeds either side: never zero,
+and shared by the pieces either side, so speed changes smoothly through a pass
+instead of stepping there. Every printed and estimated time is hit exactly.
+
+That replaced a model that ran each leg between keyframes at the leg's own speed.
+A train never braked at a pass, but its speed stepped there: by more than 2x at
+463 of the 21,686 passes and more than 3x at 35, the worst KA 113 at Lempuyangan,
+103 to 25 km/h. Scanned over every trip every 10 s, the cubic model has nothing
+going backwards and no pass stepping speed (the largest change across one, over
+the second either side, is about 3%); no train slows below 1 km/h at a pass, and
+the slowest point between two passes is 20 km/h. The averages the timetable sets
+still change: over the minute either side of a pass, 61 passes see more than 2x
+and none 3x, now as a smooth change.
+
+**Its limit:** the cubic can overshoot the average speed of a short piece next to
+an ease knot, so the peak speed on the map rose from 129 to 135 km/h (KA 33).
 
 ### Everything here is free
 
@@ -102,7 +180,8 @@ There is no account to create and no key to rotate anywhere in this project.
 ## Deploying
 
 The site builds and publishes itself from `.github/workflows/deploy.yml` on every
-push to `main`: install, run both data verifications, build, upload, deploy.
+push to `main`: install, run both data verifications (`verify:geometry` and
+`verify:gapeka`), build, upload, deploy.
 
 **One setting has to be made by hand, once** - GitHub will not let a workflow turn
 Pages on for its own repository:
@@ -130,7 +209,7 @@ value in [vite.config.ts](vite.config.ts), so renaming the repository does not
 break the published asset URLs.
 
 While you are in Settings, the repository has no description, website or topics.
-Suggested: *"3D map of Indonesian commuter trains, animated from the published
+Suggested: *"3D map of every train on Java, animated from the published
 timetables"*, the Pages URL as the website, and topics `openstreetmap`, `maplibre`,
 `threejs`, `gtfs`, `indonesia`, `transit`, `dataviz`.
 
@@ -138,107 +217,218 @@ timetables"*, the Pages URL as the website, and topics `openstreetmap`, `maplibr
 
 | Source | Used for | Licence |
 | --- | --- | --- |
-| KAI Commuter published timetable (`Train Timetables/*.pdf`) | Trips, times, calling patterns | Factual timetable data, republished for public information |
-| OpenStreetMap | Rail alignments and station positions | ODbL - (c) OpenStreetMap contributors |
+| GAPEKA 2026 for Java, decree KP-DJKA 116/2026 (Directorate General of Railways), valid from 1 December 2026; read from the committed text cache in `data/gapeka/2026/` | Every run's stations, times and stop/pass kind; the register (category, service, operator, km, REGULER or FAKULTATIF); the distance tables, as a check | Official timetable data, republished for public information |
+| OpenStreetMap, island-wide caches in `data/osm/java/` | Rail alignments and station positions | ODbL - (c) OpenStreetMap contributors |
 
-This project is **not affiliated with KAI, KAI Commuter or any operator**. Do not
-use it to catch a train.
+**Superseded sources.** The three KAI Commuter timetable PDFs in `Train
+Timetables/` (Surabaya, Bandung, Yogyakarta) and the GAPEKA 2025 register
+(`Train Timetables/GAPEKA Jadwal Kereta.pdf`, decree KP-DJKA 224/2024) were this
+project's sources until GAPEKA 2026, which covers the same networks under current
+numbering and prints every train station by station. They are no longer read for
+trains or times. The files stay in the repository, as do the scripts and outputs
+that read them (`parse_timetable.py`, `build_java_network.py`,
+`data/trips_parsed.json`, the regional OSM caches); nothing in the build reads
+them. The one exception is the 2025 register's page cache,
+`data/gapeka/2025/pages.json`, kept only for the distance-table corridor the 2026
+edition does not print (see *Known gaps*).
+
+This project is **not affiliated with KAI, KAI Commuter, DJKA or any operator**.
+Do not use it to catch a train.
+
+### The source document
+
+GAPEKA 2026 (*Grafik Perjalanan Kereta Api*, "KP DJKA 116 TAHUN 2026 GAPEKA
+JAWA") is an official decree of the Directorate General of Railways (DJKA),
+Indonesia's Ministry of Transportation: 1,887 pages and 61 MB. **The PDF is not
+committed** — git keeps every version of a binary forever, and 61 MB is past
+GitHub's warning threshold. What is committed, and what the build reads, is its
+extracted text:
+
+- `data/gapeka/2026/pages.json` — every page's text, about 3.5 MB
+- `data/gapeka/2026/words.json` — word coordinates for the twelve distance-table
+  pages, which the vertical-text recovery reads
+
+Rebuilding that cache from the PDF is a manual step that the build never runs:
+obtain the decree, then `python scripts/cache_gapeka_2026.py <path to the pdf>`.
+A full extraction takes about eighteen minutes.
 
 ### Rebuilding the feed
 
-Every region is described in `data/regions.json` - its PDF, bounding box, page
-layouts, hub stations and line colours - and every script works from that list,
-so adding a fourth network is a data change plus whatever new page layout its PDF
-turns out to use.
-
 ```bash
 pip install -r requirements.txt
-python scripts/fetch_osm.py          # rail + stations per region, cached in data/osm/<region>/
-python scripts/parse_timetable.py    # PDFs -> data/trips_parsed.json
-python scripts/build_stations.py     # OSM coordinates -> data/stations.csv
-python scripts/build_gtfs.py         # -> gtfs/*.txt (one feed, routes tagged by region)
-python scripts/build_shapes.py       # routes every trip over its region's rail graph
-python scripts/validate.py           # structural + speed checks on the feed
-python scripts/make_bundle.py        # -> data/bundle.json, what the app loads
-npm run verify:geometry              # stations must sit on their routed track
-npm run verify:gapeka                # feed vs the official GAPEKA 2025 register
+python scripts/parse_gapeka.py     # the 2026 cache -> data/gapeka/timetables.json,
+                                   #   trains.json (register), network.json (distance tables)
+python scripts/build_stations.py   # all 466 codes placed -> data/stations.csv
+python scripts/build_shapes.py     # the segment library -> gtfs/segments.txt,
+                                   #   data/gapeka/run_segments.json
+python scripts/build_gtfs.py       # -> gtfs/*.txt, every run a trip, every row a stop time
+python scripts/package.py          # -> data/gtfs_java.zip, the published feed
+python scripts/validate.py         # structural and speed checks on the zipped feed
+python scripts/make_bundle.py      # -> data/bundle.json, what the app loads
+npm run verify:geometry
+npm run verify:gapeka
 ```
 
-`fetch_osm.py` caches per region and only refetches with `--force`; Overpass is a
-donated service.
+Every step reads only committed files and nothing touches the network, so a
+rebuild reproduces the committed outputs byte for byte. What each step does:
 
-`verify:gapeka` is the strongest check in the repo. `Train Timetables/GAPEKA
-Jadwal Kereta.pdf` is Lampiran II of DJKA decree KP-DJKA 224/2024: every train in
-Java with its number, relasi, distance and end-to-end times. Cross-checking
-against it says independently that we parsed every train and that each
-OSM-routed shape is the right length. All 47 trips currently agree, the largest
-disagreement being 1.9 km on a 350 km circular run.
+- **`parse_gapeka.py`** reads the timetables (both header forms, `KA 1 (Anggrek)
+  Relasi SBI - GMR` and `KA 2107 (Commuter Line Tangerang) Lintas Pelayanan TNG -
+  DU`; a contents-list entry with no rows is not a run), rolling times past
+  midnight where a run crosses it: 2,089 runs, 48,685 rows. Each row is an
+  origin, destination, timed stop (`T T`), timed pass (`Ls T`), untimed pass
+  (`Ls -`) or untimed stop (`Berh Sb`). It also parses the register (1,815
+  trains in 19 sections, each tallied against its banner, with one banner
+  erratum named) and the distance
+  tables (37 corridors, one carried forward from 2025).
+- **`build_stations.py`** places every code in four passes, none overriding an
+  earlier one: OSM `railway:ref` (427), the printed name against OSM names (11,
+  plus 16 from a second fetch of platforms, stop positions and station buildings),
+  the km post on a distance-table corridor (1), and otherwise an estimated
+  position on the routed track between placed neighbours (11). A ref OSM puts on
+  two stations is resolved by proximity to the code's neighbours.
+- **`build_shapes.py`** routes each consecutive printed station pair once over an
+  island-wide OSM rail graph (A* with a haversine heuristic) and stores it as a
+  segment keyed `A>B`, shared by every run that prints the pair: 973 segments,
+  487 stretches of track and their reverses, 2,914 km one way. Stations whose
+  trains take different track by line have named routing points. **Nothing is
+  straightened silently**: a pair no track joins fails the build. It reports
+  every segment more than 25% from the distance tables, and fails on any sharp
+  turn but the named reversals (the Ketandan freight reversing in Sidotopo yard).
+- **`build_gtfs.py`** writes a GTFS feed with every row as a stop time: a pass
+  with `pickup_type=1` and `drop_off_type=1`, an estimated time with
+  `timepoint=0`, times past midnight past `24:00`. FAKULTATIF runs are on a
+  service active on no day. **`package.py`** zips it reproducibly into
+  `data/gtfs_java.zip`.
+- **`validate.py`** fails on a broken feed (missing files or columns, blank
+  times, rows out of sequence, unknown references, coordinates off the island)
+  and reports, without failing, every stretch between printed times that runs
+  faster than its printed line speed.
+- **`make_bundle.py`** writes the app's bundle: segments once, and per trip its
+  segment keys and keyframes `[arr, dep, km, code, flags]` (flags: 1 pass,
+  2 estimated), with the island palette.
 
-Four things in that pipeline are worth knowing about, because each one produced a
-wrong map before it was handled:
+`scripts/fetch_osm.py` built the OSM caches. They are committed and complete, and
+it refetches only with `--force`: Overpass is a donated service.
 
-- **The PDF's printed station codes are not trustworthy.** Wonokromo is printed
-  `(WR)`, the same code as Waru, and Mojokerto appears as `(SDA)` on the Jenggala
-  page. Columns are therefore resolved by station *name* against OpenStreetMap's
-  `railway:ref`, and the printed code is only a fallback. `parse_timetable.py`
-  reports every disagreement.
-- **OpenStreetMap has real holes in this network.** The Lamongan-Duduk-Cerme
-  stretch and the Kandangan-Indro branch are mapped in disconnected pieces.
-  `build_shapes.py` bridges islands at their closest approach (up to 6 km), so a
-  trip follows real track everywhere except the unmapped metres instead of
-  degrading to a straight line for the whole leg.
-- **Every PDF glues its words differently.** The timetables are read from
-  geometrically rebuilt words rather than extracted text, and even then one page
-  prints `PADALARANG(PDL)`, another `(GRM) GARUM`, a third `CommuterLineGarut` as a
-  single token, and one heading arrives as `NO.NOMOR KA NAMA KA RELASI`. Trip rows
-  are therefore read by content - re-split on lowercase-to-uppercase joins - rather
-  than by measuring column edges. Yogyakarta is plain text with a fourth shape
-  again, so it has its own reader.
-- **Stations are projected onto shape segments, not vertices.** Shapes are
-  simplified, so a station in the middle of a long straight (Ngujang, Tulangan,
-  Peterongan) has no vertex within kilometres even though the line runs through
-  it. `make_bundle.py` projects onto segments, and takes the *first* pass of a
-  station - the circular Dhoho and Penataran runs call at Wonokromo and Gubeng
-  twice.
+### Verification
+
+Both checks run in CI before every deploy, and fail it when they fail.
+
+**`verify:gapeka`** (`scripts/verify_distances.py`) is the strongest check in the
+repo. GAPEKA states each train's distance three ways that nothing in the build ties
+together — the register's km, the distance tables, and the stations each timetable
+prints — and this holds them to each other and the bundle to them:
+
+- every register row with a timetable within 10% of its own km, measured through
+  the distance tables along its runs' printed stations, with no exceptions list
+  (1,399 agree to the metre, 411 within 1%, one at 3.6%), and within 5% of its
+  km along the routed track;
+- every row departing and arriving when its runs do, and the register and
+  timetables covering each other: only R951–R954 have no run;
+- every printed time in the bundle unchanged, and every row flagged as its kind;
+- every segment within its bounds of the tables' km, where they print one;
+- the only stretches the tables do not measure are the two known holes, each
+  pinned to the km the register implies.
+
+**`verify:geometry`** (`scripts/check-geometry.mjs`) checks the bundle's
+structure: every segment's distances match its points, every reference resolves,
+each trip's segments meet end to end without turning back (bar the named
+reversals), and keyframe km and times never go backwards. It reports how far each
+station's marker sits from where its trains are drawn.
+
+The pipeline's own tests run with `python -m pytest -q`, the app's with
+`npx vitest run`.
+
+## Known gaps
+
+1. **`Ls` and `Berh Sb` are read by inference.** The document has no legend for
+   either. `Ls` is read as a pass because it carries one time where a stop
+   carries two, which is what a train running straight through has. `Berh Sb`
+   is read as a stop because it appears at every station on commuter lines,
+   where every train stops, and `Berh` is almost certainly *berhenti*, "stops".
+   Everything that treats a pass differently from a stop rests on these readings.
+2. **13,150 times are estimated.** The untimed rows — 3,444 `Ls -` and 9,706
+   `Berh Sb` — print no time. Each gets one, arrival and departure alike,
+   interpolated by distance along the run's routed track between the nearest
+   printed rows either side, so consecutive untimed rows stay in order. They are
+   flagged in the bundle, written with `timepoint=0` in the GTFS feed, and marked
+   `≈` in the app. The other 35,535 rows' times are printed and kept exactly.
+3. **Four register trains are not drawn.** R951–R954 are empty-stock moves round
+   Sidotopo (*Barang Dinas*): the register lists them, no timetable prints them,
+   and no passenger rides them.
+4. **The distance tables transpose Wates and Kedundang**, in 2025 (page 59) and
+   again in 2026 (page 1882): they print Kutoarjo, Jenar, Wojo, Wates, Kedundang,
+   Sentolo, putting Wates at km 28.871 and Kedundang at 35.637. A named erratum
+   swaps them back, on four pieces of evidence: OSM puts Kedundang west of Wates
+   on a line running east out of Kutoarjo; as printed, Wates would be closer by
+   track than in a straight line (0.92 times); swapped, Yogyakarta–Kedundang plus
+   the airport branch's Kedundang–YIA is 40.237 km, to the metre what the
+   register prints for YIA–Yogyakarta (as printed it is 16.8% short); and 24 of
+   the 2026 timetables run Wojo, Kedundang, Wates, Sentolo, in that order.
+5. **One corridor is carried forward from 2025.** The 2026 tables print the
+   title *Tegal – Semarang Tawang – Brumbung – Gambringan – Cepu* on page 1880
+   but no matrix, as text or image. It is taken from the GAPEKA 2025 tables
+   (page 57), with its provenance recorded. Of the 36 corridors 2026 does print,
+   all exist in 2025 and 35 are identical to the metre; the one difference is
+   Tanah Abang–Merak at Serpong, revised from km 24.278 to 23.201. A test fails
+   if that ever stops being true. The corridor feeds only the distance check and
+   the Brumbung junction model, never a time or the geometry, and could be up to
+   about a kilometre stale, as Serpong shows. The tables also print Benteng as
+   `BET` where the timetables and OSM use `SBE`; it is aliased.
+6. **Two stretches no table measures** are measured along the routed track
+   instead, each pinned to the km the register implies: Tanah Abang–Manggarai
+   (6.026 km; page 1877's matrix is titled KPB-DU-THB-MRI but stops at Tanah
+   Abang) and Batutulis–Bogor Paledang (3.928 km; Pangrango now ends at Bogor
+   Paledang, which no table prints).
+7. **Sidotopo–Benteng runs short, unexplained.** The track routes 2.37 km where
+   the tables print 5.740, and the runs over it (7 each way) take 10-11
+   minutes, which fits
+   the tables better. Sidotopo agrees with the tables, Benteng's OSM point is
+   sound, and the cache has continuous track to within 13 m of it; more track
+   could only shorten the route. It is allowed, and reported on every build.
+8. **Gumilir–Karangtalun has no track in the OSM cache.** Karangtalun is 1,358 m
+   from any cached track, probably because the line to it is tagged as a spur or
+   siding, which the rail fetch leaves out. Its segment ends at the nearest track
+   on the Cilacap branch, 1.47 km against the tables' 3.41, so the 8 freight runs
+   that call there (4 each way) stop 1.36 km short of the station's marker.
+9. **The airport trains' reversal at Solo Balapan is not drawn.** The 10 Bandara
+   SMO runs that stop there between Kadipiro and Solojebres really run in to the
+   platforms and turn round, but the cache has no crossover between the station's
+   two pairs of tracks, so from the platforms Solojebres could be reached only by
+   a second, false reversal round the turning triangle. They are drawn through
+   the junction instead, 0.6 km short of the platforms.
+10. **Eleven halts' positions are estimated**, Karet in Jakarta among them: no OSM
+    feature, name or km post places them, so each is put on the routed track
+    between its nearest placed neighbours, spaced evenly where several are
+    consecutive. Karet sits on 2.6 km of track between Sudirman Baru and Tanah
+    Abang. The bundle flags them; the map does not yet draw them differently.
+11. **The register contradicts itself on 5505-5506** (Commuter Line Cikarang). It
+    prints 88.231 km for the Cikarang–Kampungbandan–Cikarang loop that 5517-5518,
+    on the same stations (5505 also calls at Rawabebek), prints at 91.328. So it
+    is the one row over 3% through the tables (+3.6%) and the worst along the
+    routed track (about +4.2%), inside both gates; it is reported, not excused.
+12. **The timetable is one edition.** The GTFS calendar runs daily from 1 December
+    2026 for one year, since GAPEKA never says when an edition ends; real
+    operations add engineering works and holiday extras.
 
 ### What about Tumapel and Sindro?
 
-They do not exist under GAPEKA 2025. News coverage and older summaries describe
-Wilayah 8 as having eight Commuter Line services, but the official register lists
+They do not exist under GAPEKA 2025 or 2026. News coverage and older summaries
+describe Wilayah 8 as having eight Commuter Line services, but the register lists
 exactly six - Dhoho, Penataran, Supas, Arjonegoro, Jenggala and Blorasura - and
-neither Tumapel nor Sindro appears anywhere in it. The Sidoarjo-Indro service
-that used to be Sindro is now part of Commuter Line Jenggala, which is why
-Jenggala trips in this feed call at Indro. So the network here is complete, not
-partial.
-
-### Known data gaps
-
-1. **The Yogyakarta PDF predates GAPEKA 2025.** It numbers its trains 661-684 and
-   551-558; the register numbers the same services 701-733 and 501-512, and lists
-   43 trains where the PDF has 32. The routes match - our longest Yogyakarta run
-   measures 65.8 km against the register's 65.5, and Prameks 63.7 against 63.6 -
-   but the times are from the earlier edition. That caveat is recorded here
-   rather than on screen, and `verify:gapeka` checks that region by route length
-   instead of by train number.
-2. **Paired train numbers are one trip.** The timetable presents runs like
-   `462-463` as a single through service, and the feed follows that, so a trip id
-   can carry two train numbers. The register sometimes splits the same run into
-   its two legs (Arjonegoro `444` + `445`), which `verify:gapeka` accounts for.
-3. **The timetables are snapshots.** `calendar.txt` claims daily service with no
-   exceptions; real operations have engineering works and holiday extras.
-4. **Some track is not fully mapped in OpenStreetMap** - Lamongan-Duduk-Cerme and
-   Kandangan-Indro near Surabaya, and a few shorter holes in each region - so
-   shapes cross those gaps in a straight line. `build_shapes.py` reports every
-   bridge it makes and how wide it was.
+neither Tumapel nor Sindro appears anywhere in it. The Surabaya view is complete,
+not partial.
 
 ## Roadmap
 
-- A current Yogyakarta timetable, to replace the pre-2025 edition
-- KRL Jabodetabek, the biggest network of all, then intercity services
+- Solo Balapan's and Karangtalun's station tracks in the OSM cache, so the gaps
+  above can be drawn
 - A live adapter behind `activeTrains()` if a realtime feed ever becomes available
 
 `viz/index.html` is the earlier 2D canvas prototype, kept for reference.
 
 ## Licence
 
-MIT for the code. Map data © OpenStreetMap contributors (ODbL).
+MIT for the code. Map data © OpenStreetMap contributors (ODbL). Basemap tiles from
+OpenFreeMap, built on OpenMapTiles.

@@ -2,7 +2,7 @@
   "name": "indonesian-railway-visualizer",
   "version": "0.1.0",
   "private": true,
-  "description": "3D visualizer of Indonesian commuter rail, starting with KAI Commuter Wilayah 8 (Surabaya)",
+  "description": "3D map of every train on Java, animated from the GAPEKA 2026 timetables",
   "license": "MIT",
   "type": "module",
   "scripts": {
