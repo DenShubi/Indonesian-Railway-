@@ -9,6 +9,7 @@ import gzip
 import json
 import math
 import pathlib
+import random
 from collections import defaultdict
 
 import pytest
@@ -180,10 +181,35 @@ def test_a_route_keeps_its_category_s_hue_family():
         assert any(lo - 3 <= h <= hi + 3 for h in (hue - 360, hue, hue + 360)), (rid, hue)
 
 
-def test_route_colours_are_the_same_whatever_order_the_build_meets_them_in():
-    rows = {f'KA_ARGO_{i}': {'category': 'Argo', 'service': str(i)} for i in range(4)}
-    shares = {r: set(rows) - {r} for r in rows}
-    assert route_colors(rows, {}, shares) == route_colors(rows, {}, shares)
+def test_route_colours_do_not_hang_on_the_order_of_the_shares_or_the_published_lines():
+    # The colours depend on the register's order, which route_rows carries. The
+    # shares come from track_neighbours(), whose sets fill in whatever order
+    # the trips come, and published lines from a JSON object: neither order may
+    # reach the colours. Routes sharing track with the same number of others
+    # are coloured in turn, so a different order here would colour them
+    # differently.
+    rows = {f'KA_ARGO_{i}': {'category': 'Argo', 'service': str(i)} for i in range(6)}
+    rows['KA_EKONOMI_LOKAL_X'] = {'category': 'Ekonomi Lokal', 'service': 'X'}
+    ids = list(rows)
+    pairs = [(0, 1), (1, 2), (2, 3), (3, 4), (4, 5), (0, 3), (2, 5), (1, 6), (4, 6)]
+    shares = {rid: set() for rid in ids}
+    for a, b in pairs:
+        shares[ids[a]].add(ids[b])
+        shares[ids[b]].add(ids[a])
+    published = {'KA_EKONOMI_LOKAL_X': '#6AA84F', 'KA_ARGO_5': '#E4572E'}
+    expected = route_colors(rows, published, shares)
+    for seed in range(8):
+        rng = random.Random(seed)
+        keys = list(shares)
+        rng.shuffle(keys)
+        shuffled = {}
+        for rid in keys:
+            members = sorted(shares[rid])
+            rng.shuffle(members)
+            shuffled[rid] = set(members)
+        pub = list(published.items())
+        rng.shuffle(pub)
+        assert route_colors(rows, dict(pub), shuffled) == expected, seed
 
 
 def test_a_published_line_keeps_its_colour():
