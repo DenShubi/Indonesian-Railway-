@@ -61,7 +61,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 D = ROOT / 'data'
 
 sys.path.insert(0, str(ROOT / 'scripts'))
-from build_shapes import build_graph, hav, route_between     # noqa: E402
+from build_shapes import build_graph, hav, island_ways, route_between     # noqa: E402
 from fetch_osm import norm                                    # noqa: E402
 
 SOURCES = ('osm-ref', 'osm-name', 'osm-extra', 'km-post', 'estimated')
@@ -677,10 +677,7 @@ def main() -> None:
     corridors = network['corridors']
     extra = _load(D / 'osm' / 'java' / 'stations_extra.csv', 'scripts/fetch_osm.py java')
     regions = _load(D / 'regions.json', 'git checkout data/regions.json')
-    rail = D / 'osm' / 'java' / 'rail.geojson'
-    if not rail.exists():
-        raise SystemExit(f'{rail} is missing; it is committed - rebuild it with '
-                         'scripts/fetch_osm.py java')
+    rail = island_ways(D)
 
     codes = printed_names(runs)
     t0 = time.perf_counter()

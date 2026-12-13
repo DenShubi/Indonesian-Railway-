@@ -21,8 +21,7 @@
  *
  * Reports (without failing) how far each station's marker sits from the point
  * its trains are drawn at. A routing point (build_shapes.POINTS) can sit up to
- * 0.7 km from its marker on purpose, and a station whose track OSM lacks
- * (Karangtalun) further; anything else over a few hundred metres means the
+ * 0.7 km from its marker on purpose; anything else over a few hundred metres means the
  * station's coordinate or its track is wrong.
  */
 import { readFile } from 'node:fs/promises';
@@ -77,6 +76,8 @@ const TURN_LIMIT_DEG = 100;
 const REVERSALS = {
   'SGU SDT SB': 30, // the Ketandan freight reverses in Sidotopo yard
   'SB SDT SGU': 30,
+  'KDO SLO SK': 5, // the Bandara SMO sets change ends at Solo Balapan
+  'SK SLO KDO': 5,
 };
 
 /** Radians, of the way from p to q ([lon, lat]) on a local plane. */

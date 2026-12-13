@@ -198,10 +198,13 @@ def committed_where():
 
 
 def test_every_routing_point_is_a_node_of_track_near_its_marker():
-    path = ROOT / 'data' / 'osm' / 'java' / 'rail.geojson'
-    if not path.exists():
-        committed(path, 'scripts/fetch_osm.py java')
+    # The graph's ways: the rail cache and the sidings (build_shapes.island_ways).
+    paths = [ROOT / 'data' / 'osm' / 'java' / name for name in ('rail.geojson', 'sidings.geojson')]
+    for path in paths:
+        if not path.exists():
+            committed(path, 'scripts/fetch_osm.py java')
     nodes = {(round(la, 6), round(lo, 6))
+             for path in paths
              for f in json.loads(path.read_text(encoding='utf-8'))['features']
              for lo, la in f['geometry']['coordinates']}
     where = committed_where()
@@ -338,8 +341,10 @@ def expected_point(code, before, kind, after):
     passes = kind in ('pass', 'untimed_pass')
     side = {before, after}
     if code == 'SLO':
-        if side == {'KDO', 'SK'} and (passes or stops):
-            return 'junction'           # the 10 that pass, and the 10 Bandara stoppers
+        if side == {'KDO', 'SK'} and passes:
+            return 'junction'           # the 10 that pass, over the triangle's chord
+        if side == {'KDO', 'SK'} and stops:
+            return 'platforms'          # the 10 Bandara stoppers, which change ends
         if None in side:
             return 'platforms'          # every start and end, from either side
         if side == {'PWS', 'SK'}:
@@ -365,7 +370,7 @@ def test_each_routing_station_s_runs_use_the_point_their_line_and_call_give(outp
             assert end == f'{code}@{expected_point(code, before, kind, after)}', (no, end)
             tally[end] += 1
     assert tally == {
-        'SLO@main': 96, 'SLO@platforms': 56, 'SLO@junction': 20,
+        'SLO@main': 96, 'SLO@platforms': 66, 'SLO@junction': 10,
         'BBG@gambringan': 66, 'BBG@gundih': 28, 'KH@cilacap': 26, 'KH@main': 28,
         'SB@terminus': 36, 'SB@throat': 29, 'CNP@kroya': 78, 'CNP@semarang': 100,
         'GD@main': 30, 'RJW@main': 131}
@@ -503,7 +508,7 @@ def test_no_committed_segment_or_joint_turns_round_but_the_named_reversals(outpu
             codes = tuple(key_stations([into, out]))
             assert turns[(into, out)] == bool(reversal_kept(codes, row)), (run['no'], into, out)
             kept += turns[(into, out)]
-    assert kept == 2                # the Ketandan freight, once each way
+    assert kept == 12               # the Ketandan freight once each way, and the 10 Bandara SMO runs
 
 
 KETANDAN = ('SGU', 'SDT', 'SB')
@@ -541,17 +546,18 @@ def test_a_route_far_shorter_than_the_tables_fails_the_guard(capsys):
     assert len(route) == 2                                  # kept, not straightened
 
 
-def test_the_two_known_short_segments_are_allowed_both_ways():
+def test_the_known_short_segment_is_allowed_both_ways():
     g = line_graph([(0.0, 0.0), (0.0, 0.0213)])
     where = {'SDT': (0.0, 0.0), 'SBE': (0.0, 0.0213)}
     for a, b in [('SDT', 'SBE'), ('SBE', 'SDT')]:
         assert route_segment_reporting(g, where, a, b, kms=[5.74])[1] is None
-    assert {k: v[0] for k, v in SHORT.items()} == {
-        frozenset(('SDT', 'SBE')): 2.366, frozenset(('GM', 'KRL')): 1.467}
+    # Gumilir - Karangtalun was the second, until sidings.geojson brought the
+    # line to Karangtalun into the graph.
+    assert {k: v[0] for k, v in SHORT.items()} == {frozenset(('SDT', 'SBE')): 2.366}
     assert SHORT_PIN_KM == 0.2
 
 
-@pytest.mark.parametrize('pair, km', [(('SDT', 'SBE'), 2.366), (('KRL', 'GM'), 1.467)])
+@pytest.mark.parametrize('pair, km', [(('SDT', 'SBE'), 2.366), (('SBE', 'SDT'), 2.366)])
 @pytest.mark.parametrize('off, kept', [(-0.19, True), (0.19, True), (-0.21, False),
                                        (0.21, False)])
 def test_an_allowed_short_segment_is_held_to_its_km(pair, km, off, kept):

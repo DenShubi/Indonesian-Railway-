@@ -4,8 +4,8 @@
  *
  * A dot goes at every routing point a station's trains stop at, all under the
  * station's one name, so every dwelling train stands on a dot: Brumbung's two
- * lines are 618 m apart, Solo Balapan's platforms 50 m and 686 m from its main
- * point, Cirebon Prujakan's 67 m. Only the main point is labelled.
+ * lines are 618 m apart, Solo Balapan's platforms 61 m from its main point,
+ * Cirebon Prujakan's 67 m. Only the main point is labelled.
  *
  * On the island, below zoom 9, only termini and junctions show: a dot per stop
  * at that scale turns every line into a dashed chain and hides its colour.

@@ -263,3 +263,16 @@ def test_a_leading_halte_or_stasiun_is_not_part_of_the_name():
     # OSM maps the Surabaya - Sidoarjo halts as "Halte Ngagel"; GAPEKA prints "Ngagel".
     assert norm('Halte Ngagel') == norm('Stasiun Ngagel') == norm('Ngagel') == 'NGAGEL'
     assert norm('Pondok Cina') == norm('Pondokcina')
+
+
+def test_the_sidings_query_takes_yard_track_only_round_the_two_gaps():
+    # Island-wide, yard and siding track would give every run a short cut through
+    # every yard; the query names its two small areas and that track alone.
+    import scripts.fetch_osm as fetch_osm
+    assert set(fetch_osm.SIDING_AREAS) == {'SLO', 'KRL'}
+    for s, w, n, e in fetch_osm.SIDING_AREAS.values():
+        assert s < n and w < e and n - s < 0.05 and e - w < 0.05
+        assert f'({s},{w},{n},{e})' in fetch_osm.SIDING_QUERY
+    assert fetch_osm.SIDING_QUERY.count('way[') == 2
+    assert '["service"~"^(yard|siding|spur)$"]' in fetch_osm.SIDING_QUERY
+    assert '{' not in fetch_osm.SIDING_QUERY        # no format slots for a bbox to fill

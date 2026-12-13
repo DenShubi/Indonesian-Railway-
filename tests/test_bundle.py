@@ -379,14 +379,16 @@ def test_every_trip_s_segments_are_in_the_bundle_and_meet_end_to_end(bundle):
         assert s['d'] == sorted(s['d']), key
 
 
-def test_no_run_doubles_back_but_the_ketandan_freight_at_sidotopo(bundle, runs):
+def test_no_run_doubles_back_but_the_named_reversals(bundle, runs):
     lines = {k: [(la, lo, d) for (lo, la), d in zip(s['c'], s['d'])]
              for k, s in bundle['segments'].items()}
     keys = {t['n']: t['g'] for t in bundle['trips']}
     refused, kept = doubling_back(runs, keys, lines)
     assert refused == []
-    assert sorted(k.split(':')[0] for k in kept) == ['KA 2763F', 'KA 2764F']
-    assert all(' at SDT,' in k for k in kept)
+    assert sorted(k.split(':')[0] for k in kept) == sorted(
+        ['KA 2763F', 'KA 2764F'] + [f'KA {n}' for n in range(595, 605)])
+    assert all((' at SDT,' in k) == k.startswith(('KA 2763F', 'KA 2764F')) for k in kept)
+    assert all(' at SLO' in k for k in kept if not k.startswith(('KA 2763F', 'KA 2764F')))
 
 
 def test_the_island_pseudo_region_does_not_reach_the_picker(bundle):

@@ -9,7 +9,8 @@ the island's OSM rail graph and shared by every run that prints the pair:
                                  (dist_traveled in km from the segment's start)
   data/gapeka/run_segments.json  {"<run no>": ["A>B", "B>C", ...]}, in printed order
 
-The graph is one for the whole island, from data/osm/java/rail.geojson: way
+The graph is one for the whole island, from data/osm/java/rail.geojson and the
+few yard and siding ways sidings.geojson adds where a gap needs them: way
 geometry less every railway GAPEKA prints no train on (excluded_ways(): the
 high-speed line, light rail and narrow gauge), any two nodes closer than STITCH
 joined, and each piece of track the rest cannot reach bridged to it at their
@@ -106,8 +107,23 @@ def hav(a, b):
     return 2 * 6371000 * math.asin(math.sqrt(x))
 
 
+def island_ways(d: pathlib.Path) -> list[pathlib.Path]:
+    """The committed OSM caches the island graph is built from: the rail ways,
+    then the yard and siding ways fetch_osm.py takes only where a gap needs them
+    (SIDING_AREAS: Solo Balapan's crossovers, the line to Karangtalun). Both
+    build_stations.py and this script route over the same track."""
+    paths = [d / 'osm' / 'java' / 'rail.geojson', d / 'osm' / 'java' / 'sidings.geojson']
+    for path in paths:
+        if not path.exists():
+            raise SystemExit(f'{path} is missing; it is committed - rebuild it with '
+                             'scripts/fetch_osm.py java')
+    return paths
+
+
 def build_graph(rail_path, label):
     """Rail ways -> connected graph of (lat, lon) nodes.
+
+    `rail_path` is one GeoJSON file or a list of them, read as one set of ways.
 
     Each way's consecutive nodes are joined, bar a jump over MAXJUMP; the ways
     excluded_ways() names are left out. Then any two nodes closer
@@ -116,7 +132,9 @@ def build_graph(rail_path, label):
     Last, each piece the trunk cannot reach is bridged to it at their closest
     approach, up to BRIDGE. Every edge weighs at least its haversine length.
     """
-    gj = json.load(open(rail_path, encoding='utf-8'))
+    paths = rail_path if isinstance(rail_path, (list, tuple)) else [rail_path]
+    gj = {'features': [f for path in paths
+                       for f in json.load(open(path, encoding='utf-8'))['features']]}
     g = nx.Graph()
     left_out = excluded_ways(gj['features'])
     lines = [f for f in gj['features'] if f['geometry']['type'] == 'LineString']
@@ -300,11 +318,6 @@ SHORT = {
         "Gubeng-Benteng' to within 13 m of it. More track could only shorten the "
         "route, so missing spurs cannot explain it. Trains take 10-11 minutes, "
         "which fits the tables' km better than the route's"),
-    frozenset(('GM', 'KRL')): (
-        1.467,
-        "missing track: Karangtalun is 1,358 m from any track in the cache, so the "
-        "segment ends at the nearest node on the Cilacap branch, 1.467 km from "
-        "Gumilir against the tables' 3.407"),
 }
 # Reported, not failed: a segment this far, relatively, from its table km.
 TABLE_SLACK = 0.25
@@ -381,30 +394,29 @@ POINTS: dict[str, dict[str, Point]] = {
             "no turn",
             {'PWS': 2.805, 'SK': 2.366}),
         'platforms': Point(
-            None,
-            (('*', 'end', None), (None, 'start', '*')),
+            # On the north pair, the node the marker snapped to before the yard
+            # track came into the graph; the marker's nearest node is now a siding.
+            (-7.556461, 110.82096),
+            (('*', 'end', None), (None, 'start', '*'),
+             ('KDO', 'stop', 'SK'), ('SK', 'stop', 'KDO')),
             "every run that starts or ends here, from either side, runs in to the "
             "platforms on the north pair, whose track reaches both Kadipiro and "
             "Purwosari with no turn: SLO-KDO 3.160 -> 3.535 (3.467), not over the "
             "triangle, and SLO-PWS 3.498 -> 2.832 (2.836). One point serves both "
             "sides because a set often goes on from one to the other within "
             "minutes: Pandawa 280 arrives from Kadipiro at 07:37 and leaves for "
-            "Purwosari as 279 at 07:45, running straight through, not turning round",
-            {'KDO': 3.535, 'PWS': 2.832}),
+            "Purwosari as 279 at 07:45, running straight through, not turning round. "
+            "The Bandara SMO runs that stop 5 minutes between Kadipiro and Solojebres "
+            "run in here too and change ends (REVERSALS): the crossovers from the "
+            "north pair towards Solojebres are yard track, in sidings.geojson, and "
+            "with them SLO-SK runs 2.354 (2.141) with no second turn",
+            {'KDO': 3.535, 'PWS': 2.832, 'SK': 2.354}),
         'junction': Point(
             (-7.55638, 110.826969),
-            (('KDO', 'pass', 'SK'), ('SK', 'pass', 'KDO'),
-             ('KDO', 'stop', 'SK'), ('SK', 'stop', 'KDO')),
+            (('KDO', 'pass', 'SK'), ('SK', 'pass', 'KDO')),
             "the junction 605 m east, where the Kadipiro - Solojebres runs that pass "
             "take the triangle's chord: SLO-KDO 3.160 (3.467), 221 m of it on the "
-            "triangle, SLO-SK 1.674 (2.141). The Bandara runs that stop 5 minutes "
-            "between Kadipiro and Solojebres really run in to the platforms and turn "
-            "round, but the cache cannot draw that: from the north pair, Solojebres "
-            "is reached only round the triangle's apex, a second, false reversal of "
-            "122 degrees, because the crossovers between the pairs are not in it "
-            "(fetch_osm.py leaves out yard, siding and spur track, as OSM often tags "
-            "a station's). They are drawn through the junction, 0.6 km short of the "
-            "platforms, with no reversal",
+            "triangle, SLO-SK 1.674 (2.141)",
             {'KDO': 3.160, 'SK': 1.674}),
     },
     # Brumbung. The marker is on the Semarang - Gambringan line; the Gundih
@@ -579,6 +591,8 @@ def point_coords(where: dict, points=None) -> dict:
 REVERSALS = {
     ('SGU', 'SDT', 'SB'): (30, 'the Ketandan freight reverses in Sidotopo yard'),
     ('SB', 'SDT', 'SGU'): (30, 'the Ketandan freight reverses in Sidotopo yard'),
+    ('KDO', 'SLO', 'SK'): (5, 'the Bandara SMO sets change ends at Solo Balapan'),
+    ('SK', 'SLO', 'KDO'): (5, 'the Bandara SMO sets change ends at Solo Balapan'),
 }
 
 
@@ -835,10 +849,7 @@ def main() -> None:
     runs = _load(D / 'gapeka' / 'timetables.json', 'scripts/parse_gapeka.py')['runs']
     placed = _load(D / 'stations.csv', 'scripts/build_stations.py')
     network = _load(D / 'gapeka' / 'network.json', 'scripts/parse_gapeka.py')
-    rail = D / 'osm' / 'java' / 'rail.geojson'
-    if not rail.exists():
-        raise SystemExit(f'{rail} is missing; it is committed - rebuild it with '
-                         'scripts/fetch_osm.py java')
+    rail = island_ways(D)
     where = {r['code']: (float(r['lat']), float(r['lon'])) for r in placed}
     sequences = {run['no']: [row[0] for row in run['rows']] for run in runs}
     unplaced = sorted({c for codes in sequences.values() for c in codes} - set(where))

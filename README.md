@@ -219,7 +219,7 @@ timetables"*, the Pages URL as the website, and topics `openstreetmap`, `maplibr
 | Source | Used for | Licence |
 | --- | --- | --- |
 | GAPEKA 2026 for Java, decree KP-DJKA 116/2026 (Directorate General of Railways), valid from 1 December 2026; read from the committed text cache in `data/gapeka/2026/` | Every run's stations, times and stop/pass kind; the register (category, service, operator, km, REGULER or FAKULTATIF); the distance tables, as a check | Official timetable data, republished for public information |
-| OpenStreetMap, island-wide caches in `data/osm/java/` | Rail alignments and station positions | ODbL - (c) OpenStreetMap contributors |
+| OpenStreetMap, island-wide caches in `data/osm/java/` (plus the yard and siding track of two stations, in `sidings.geojson`) | Rail alignments and station positions | ODbL - (c) OpenStreetMap contributors |
 
 **Superseded sources.** The three KAI Commuter timetable PDFs in `Train
 Timetables/` (Surabaya, Bandung, Yogyakarta) and the GAPEKA 2025 register
@@ -290,12 +290,13 @@ rebuild reproduces the committed outputs byte for byte. What each step does:
   two stations is resolved by proximity to the code's neighbours.
 - **`build_shapes.py`** routes each consecutive printed station pair once over an
   island-wide OSM rail graph (A* with a haversine heuristic) and stores it as a
-  segment keyed `A>B`, shared by every run that prints the pair: 973 segments,
-  487 stretches of track and their reverses, 2,914 km one way. Stations whose
+  segment keyed `A>B`, shared by every run that prints the pair: 975 segments,
+  488 stretches of track and their reverses, 2,918 km one way. Stations whose
   trains take different track by line have named routing points. **Nothing is
   straightened silently**: a pair no track joins fails the build. It reports
   every segment more than 25% from the distance tables, and fails on any sharp
-  turn but the named reversals (the Ketandan freight reversing in Sidotopo yard).
+  turn but the named reversals: the Ketandan freight reversing in Sidotopo yard,
+  and the Bandara SMO sets changing ends at Solo Balapan's platforms.
 - **`build_gtfs.py`** writes a GTFS feed with every row as a stop time: a pass
   with `pickup_type=1` and `drop_off_type=1`, an estimated time with
   `timepoint=0`, times past midnight past `24:00`. FAKULTATIF runs are on a
@@ -310,7 +311,11 @@ rebuild reproduces the committed outputs byte for byte. What each step does:
   2 estimated), with the island palette.
 
 `scripts/fetch_osm.py` built the OSM caches. They are committed and complete, and
-it refetches only with `--force`: Overpass is a donated service.
+it refetches only with `--force`: Overpass is a donated service. The rail cache
+leaves out yard, siding and spur track, which would give every run a short cut
+through every yard it passes; `sidings.geojson` adds it back only around Solo
+Balapan (the crossovers the airport trains turn round on) and Karangtalun (the
+line to the station), one small query.
 
 ### Verification
 
@@ -388,29 +393,18 @@ The pipeline's own tests run with `python -m pytest -q`, the app's with
    the tables better. Sidotopo agrees with the tables, Benteng's OSM point is
    sound, and the cache has continuous track to within 13 m of it; more track
    could only shorten the route. It is allowed, and reported on every build.
-8. **Gumilir–Karangtalun has no track in the OSM cache.** Karangtalun is 1,358 m
-   from any cached track, probably because the line to it is tagged as a spur or
-   siding, which the rail fetch leaves out. Its segment ends at the nearest track
-   on the Cilacap branch, 1.47 km against the tables' 3.41, so the 8 freight runs
-   that call there (4 each way) stop 1.36 km short of the station's marker.
-9. **The airport trains' reversal at Solo Balapan is not drawn.** The 10 Bandara
-   SMO runs that stop there between Kadipiro and Solojebres really run in to the
-   platforms and turn round, but the cache has no crossover between the station's
-   two pairs of tracks, so from the platforms Solojebres could be reached only by
-   a second, false reversal round the turning triangle. They are drawn through
-   the junction instead, 0.6 km short of the platforms.
-10. **Eleven halts' positions are estimated**, Karet in Jakarta among them: no OSM
-    feature, name or km post places them, so each is put on the routed track
-    between its nearest placed neighbours, spaced evenly where several are
-    consecutive. Karet sits on 2.6 km of track between Sudirman Baru and Tanah
-    Abang. Each is marked the way an estimated time is: its label reads
-    `≈ Karet`, and its departures board says once what the mark means.
-11. **The register contradicts itself on 5505-5506** (Commuter Line Cikarang). It
-    prints 88.231 km for the Cikarang–Kampungbandan–Cikarang loop that 5517-5518,
-    on the same stations (5505 also calls at Rawabebek), prints at 91.328. So it
-    is the one row over 3% through the tables (+3.6%) and the worst along the
-    routed track (about +4.2%), inside both gates; it is reported, not excused.
-12. **The timetable is one edition.** The GTFS calendar runs daily from 1 December
+8. **Eleven halts' positions are estimated**, Karet in Jakarta among them: no OSM
+   feature, name or km post places them, so each is put on the routed track
+   between its nearest placed neighbours, spaced evenly where several are
+   consecutive. Karet sits on 2.6 km of track between Sudirman Baru and Tanah
+   Abang. Each is marked the way an estimated time is: its label reads
+   `≈ Karet`, and its departures board says once what the mark means.
+9. **The register contradicts itself on 5505-5506** (Commuter Line Cikarang). It
+   prints 88.231 km for the Cikarang–Kampungbandan–Cikarang loop that 5517-5518,
+   on the same stations (5505 also calls at Rawabebek), prints at 91.328. So it
+   is the one row over 3% through the tables (+3.6%) and the worst along the
+   routed track (about +4.2%), inside both gates; it is reported, not excused.
+10. **The timetable is one edition.** The GTFS calendar runs daily from 1 December
     2026 for one year, since GAPEKA never says when an edition ends; real
     operations add engineering works and holiday extras.
 
@@ -424,8 +418,6 @@ not partial.
 
 ## Roadmap
 
-- Solo Balapan's and Karangtalun's station tracks in the OSM cache, so the gaps
-  above can be drawn
 - A live adapter behind `activeTrains()` if a realtime feed ever becomes available
 
 `viz/index.html` is the earlier 2D canvas prototype, kept for reference.

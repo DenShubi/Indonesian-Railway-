@@ -73,7 +73,7 @@ describe('station dots', () => {
   const dots = (code: string) => fc.features.filter((f) => f.properties.code === code);
 
   it('draws a dot at each routing point a station\'s trains stop at, under one name', () => {
-    expect(dots('SLO')).toHaveLength(3);    // Solo Balapan: 80, 56 and 10 trains
+    expect(dots('SLO')).toHaveLength(2);    // Solo Balapan: 80 and 66 trains (the Bandara SMO stop at the platforms)
     expect(dots('BBG')).toHaveLength(2);    // Brumbung: 9 and 8
     expect(dots('CNP')).toHaveLength(2);    // Cirebon Prujakan: 25 and 20
     for (const code of ['SLO', 'BBG', 'CNP']) {

@@ -86,6 +86,22 @@ EXTRA_STATION_QUERY = """[out:json][timeout:180];
 );
 out tags center;"""
 
+# The yard, siding and spur track RAIL_QUERY leaves out, but only where a gap in
+# the main cache needs it, and written to its own file, sidings.geojson, so
+# rail.geojson stays as it is. Island-wide, yard track would give every run a
+# short cut through every yard it passes; here it can only bridge the two gaps.
+#   SLO  Solo Balapan: the crossovers between the station's two pairs of tracks,
+#        so the Bandara SMO runs that turn round at the platforms can be drawn.
+#   KRL  Karangtalun: the line from Gumilir to the station, 1.36 km past the end
+#        of the cached Cilacap branch.
+SIDING_AREAS = {
+    'SLO': (-7.5640, 110.8080, -7.5500, 110.8350),
+    'KRL': (-7.6950, 109.0150, -7.6760, 109.0500),
+}
+SIDING_QUERY = ('[out:json][timeout:120];\n(\n' + ''.join(
+    f'  way["railway"="rail"]["service"~"^(yard|siding|spur)$"]({s},{w},{n},{e});\n'
+    for s, w, n, e in SIDING_AREAS.values()) + ');\nout geom;')
+
 # The one region whose stations are also fetched with EXTRA_STATION_QUERY.
 ISLAND = 'java'
 
@@ -263,6 +279,17 @@ def fetch_rail(out: pathlib.Path, bbox) -> None:
           f'({path.stat().st_size / 1e6:.1f} MB)')
 
 
+def fetch_sidings(out: pathlib.Path) -> None:
+    """The SIDING_AREAS' yard, siding and spur ways, in one query."""
+    print('  sidings...')
+    # The areas are written into the query; the bbox only fills its format slots,
+    # of which it has none.
+    data = merge_rail([overpass(SIDING_QUERY, (0, 0, 0, 0))])
+    path = out / 'sidings.geojson'
+    json.dump(data, open(path, 'w'), separators=(',', ':'))
+    print(f'    {len(data["features"])} ways -> {path.relative_to(ROOT)}')
+
+
 def fetch_stations(out: pathlib.Path, bbox, query: str = STATION_QUERY,
                    filename: str = 'stations.csv') -> None:
     print(f'  {filename}...')
@@ -326,6 +353,11 @@ def main() -> None:
             fetch_stations(out, bbox, EXTRA_STATION_QUERY, extra.name)
         elif region['id'] == ISLAND:
             print('  stations_extra.csv cached - pass --force to refetch')
+        sidings = out / 'sidings.geojson'
+        if region['id'] == ISLAND and (force or not sidings.exists()):
+            fetch_sidings(out)
+        elif region['id'] == ISLAND:
+            print('  sidings.geojson cached - pass --force to refetch')
 
 
 if __name__ == '__main__':
