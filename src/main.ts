@@ -21,16 +21,18 @@ import {
 } from './data/bundle';
 import { ServiceClock } from './sim/clock';
 import { activeTrains, trainAt, type TrainState } from './sim/trains';
-import { createMap, flattenBasemap, tuneBuildings } from './map/basemap';
+import { createMap, flattenBasemap, GROUND, GROUND_DARK, tuneBuildings } from './map/basemap';
 import { daylightTint } from './map/daylight';
 import {
   addStationLayers,
   corridorsOf,
   enableStationHover,
+  setStationTheme,
   setVisibleStationRegions,
   stationRank,
   STATION_CIRCLE_LAYER,
 } from './map/stationLayer';
+import { setTrackTheme } from './map/trackLayer';
 import { TrainLayer } from './map/trainLayer';
 import { esc } from './ui/html';
 import { initHud } from './ui/hud';
@@ -106,6 +108,8 @@ async function boot(): Promise<void> {
   /** True once the camera has arrived at a followed train and may start to circle. */
   let orbiting = false;
   let fitRegion: (duration: number, bearing?: number) => void = () => {};
+  /** Restyle the map for the theme; set once the layers are on it. */
+  let applyTheme: (dark: boolean) => void = () => {};
   const shell = initShell(map, {
     reset() {
       follow = false;
@@ -113,6 +117,9 @@ async function boot(): Promise<void> {
       fitRegion(stillness.matches ? 0 : 700, 0);
     },
     resized() {},
+    theme(dark) {
+      applyTheme(dark);
+    },
   });
 
   let net: Network;
@@ -164,12 +171,15 @@ async function boot(): Promise<void> {
   fitRegion = (duration: number, bearing?: number) => {
     const b = bounds();
     const folded = app.dataset['sidebar'] === 'rail' && !shell.phone;
+    const detail = shell.tab !== 'lines';
+    // Below 1200 px a train's or station's panel takes the lines panel's place.
+    const linesShown = !folded && !(detail && window.innerWidth < 1200);
     map.fitBounds([[b.west, b.south], [b.east, b.north]], {
       // Clear of whatever floats over the map: on a phone the top bar and the
-      // sheet; folded, the time bar along the foot.
+      // sheet; otherwise the top bar, the time bar and the panels either side.
       padding: shell.phone
         ? { top: 110, bottom: 160, left: 24, right: 24 }
-        : { top: 60, bottom: folded ? 100 : 60, left: 50, right: 70 },
+        : { top: 90, bottom: 90, left: linesShown ? 360 : 60, right: detail ? 420 : 80 },
       duration,
       pitch: view.region ? 55 : 15,
       ...(bearing === undefined ? {} : { bearing }),
@@ -190,6 +200,7 @@ async function boot(): Promise<void> {
       setVisibleStationRegions(map, stationRegions());
     }
     clearSelection();
+    countLines();
     hud.setRegion(net.regions.find((r) => r.id === view.region) ?? null);
     fitRegion(stillness.matches ? 0 : 900);
   }
@@ -202,6 +213,15 @@ async function boot(): Promise<void> {
   });
   hud.setRegion(net.regions.find((r) => r.id === view.region) ?? null);
 
+  /** The lines panel's counts: lines listed, and how many of them are on. */
+  function countLines(): void {
+    const listed = view.routes().length;
+    const on = view.routes().filter((id) => view.visible.has(id)).length;
+    for (const el of document.querySelectorAll('.js-lines-count')) el.textContent = `${listed} lines`;
+    for (const el of document.querySelectorAll('.js-lines-shown')) el.textContent = `${on} of ${listed} shown`;
+  }
+  countLines();
+
   loadingStep('Drawing the map…', 0.95);
   await mapLoaded;
   flattenBasemap(map);
@@ -211,6 +231,15 @@ async function boot(): Promise<void> {
   map.addLayer(trainLayer);
   enableStationHover(map);
   setVisibleStationRegions(map, stationRegions());
+  applyTheme = (dark: boolean) => {
+    flattenBasemap(map, dark ? GROUND_DARK : GROUND);
+    tuneBuildings(map, dark ? GROUND_DARK : GROUND);
+    setTrackTheme(map, dark);
+    setStationTheme(map, dark);
+    trainLayer.setTheme(dark);
+    map.triggerRepaint();
+  };
+  if (shell.dark) applyTheme(true);
   layersReady = true;
   loadingStep('Ready', 1);
   loadingEl.remove();
@@ -352,6 +381,7 @@ async function boot(): Promise<void> {
    */
   function viewChanged(): void {
     if (layersReady) view.drawTrack(map);
+    countLines();
     if (selectedTrain !== null) {
       const tripId = selectedTrain;
       const trip = net.bundle.trips.find((candidate) => candidate.n === tripId);
@@ -489,8 +519,10 @@ async function boot(): Promise<void> {
     lastFrameTime = frameTime;
 
     clock.advance(frameTime);
-    // Under reduced motion the trains step once a second rather than glide.
-    states = view.trains(stillness.matches ? Math.floor(clock.time) : clock.time);
+    // The trains always glide: their movement is the timetable itself, not
+    // decoration, so reduced motion takes away the camera's easing and circling
+    // but not this.
+    states = view.trains(clock.time);
 
     if (layersReady) {
       trainLayer.setTrains(states, selectedTrain);

@@ -37,8 +37,9 @@
   --ui: 'Rubik', system-ui, sans-serif;
   --mono: 'JetBrains Mono', ui-monospace, monospace;
 
-  --sidebar-w: 400px;
-  --rail-w: 56px;
+  /* What floats over the map, and the well a segmented control sits in. */
+  --panel: #ffffff;
+  --well: #f4f5f7;
   color-scheme: light;
 }
 
@@ -304,48 +305,33 @@ button {
   }
 }
 
-/* ---------- layout ---------- */
+/* ---------- the frame: version 1's floating panels, in both themes ---------- */
 
 .app {
-  display: grid;
-  grid-template-columns: var(--sidebar-w) minmax(0, 1fr);
+  /* How much of the map's width the panels take: the lines panel on the left,
+     the map controls (and a train's or station's panel) on the right. */
+  --left-gap: 350px;
+  --right-gap: 72px;
+  position: relative;
   height: 100vh;
   height: 100dvh;
 }
 
 .app[data-sidebar='rail'] {
-  grid-template-columns: var(--rail-w) minmax(0, 1fr);
+  --left-gap: 72px;
 }
 
-/* The sidebar is taken out, so the map is the grid's only cell. */
-.app.is-focus {
-  grid-template-columns: minmax(0, 1fr);
-}
-
-.app.is-focus .sidebar {
-  display: none;
-}
-
-.sidebar {
-  position: relative;
-  z-index: 10;
-  display: flex;
-  min-height: 0;
-  border-right: 1px solid var(--border);
-  background: var(--bg);
-}
-
-.sb-main {
-  display: flex;
-  flex-direction: column;
-  width: 100%;
-  min-width: 0;
-  min-height: 0;
+/* With a train or station panel open, the controls sit beside it and the time
+   bar stops short of them: 376 px of panel, 16 px either side of the 38 px of
+   controls, 18 px before the time bar. */
+.app[data-tab='train'],
+.app[data-tab='station'] {
+  --right-gap: 464px;
 }
 
 .screen {
-  position: relative;
-  min-width: 0;
+  position: absolute;
+  inset: 0;
   overflow: hidden;
   background: #d7dee6;
 }
@@ -365,82 +351,167 @@ button {
   transition: background-color 600ms linear;
 }
 
-.app.no-daylight .nightfall {
+/* A layer over the map that only its panels catch the pointer on. */
+.sidebar {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  pointer-events: none;
+}
+
+.sb-main,
+.sb-body {
+  display: contents;
+}
+
+.app.is-focus .sidebar {
   display: none;
 }
 
-/* ---------- sidebar: header ---------- */
+/* ---------- the top bar ---------- */
 
 .sb-brand {
+  position: absolute;
+  top: var(--s4);
+  left: var(--s4);
+  right: var(--s4);
   display: flex;
-  flex-direction: column;
-  gap: var(--s3);
-  padding: var(--s4);
-  border-bottom: 1px solid var(--border);
+  align-items: center;
+  gap: var(--s2);
+}
+
+.sb-title-row,
+.sb-clock-row,
+.sb-note {
+  flex: none;
+  pointer-events: auto;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  box-shadow: var(--shadow-s);
+  white-space: nowrap;
 }
 
 .sb-title-row {
   display: flex;
   align-items: center;
   gap: var(--s3);
+  height: 44px;
+  margin-right: auto;
+  padding: 0 var(--s2);
+  border-radius: var(--r-md);
 }
 
 .sb-title {
-  flex: 1;
-  min-width: 0;
   font: 500 16px/22px var(--ui);
 }
 
-.sb-clock-row {
-  display: flex;
-  align-items: baseline;
-  gap: var(--s2);
+.sb-divider {
+  width: 1px;
+  height: 16px;
+  background: var(--border);
 }
 
-.sb-clock {
-  font: 500 28px/34px var(--ui);
-  letter-spacing: -0.01em;
-  font-variant-numeric: tabular-nums;
-}
-
-.sb-zone {
-  flex: 1;
-  font: 400 11px/14px var(--ui);
-  color: var(--muted);
-}
-
-.sb-count {
-  font: 400 12px/18px var(--ui);
+.sb-title-row .select select {
+  border-color: transparent;
+  background: transparent;
+  font: 400 14px/22px var(--ui);
   color: var(--muted);
 }
 
 .sb-note {
+  order: 2;
   display: flex;
   align-items: center;
   gap: var(--s2);
+  height: 32px;
+  padding: 0 var(--s3);
+  border-radius: var(--r-pill);
   font: 400 12px/18px var(--ui);
   color: var(--muted);
 }
 
-/* ---------- sidebar: time ---------- */
+.sb-clock-row {
+  order: 3;
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  height: 44px;
+  padding: 0 var(--s4);
+  border-radius: var(--r-md);
+}
+
+.sb-clock {
+  font: 500 20px/24px var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.sb-zone {
+  margin-left: calc(var(--s1) * -1);
+  font: 400 11px/14px var(--ui);
+  color: var(--muted);
+}
+
+.sb-running {
+  padding-left: var(--s3);
+  border-left: 1px solid var(--border);
+  font: 500 12px/18px var(--ui);
+}
+
+.sb-count {
+  color: var(--text);
+}
+
+/* Where the bar has no room for the caveat between the title and the clock,
+   it drops beneath the clock; the panels on the right start below it. */
+@media (max-width: 1180px) {
+  .sb-note {
+    position: absolute;
+    top: 52px;
+    right: 0;
+  }
+
+  .app {
+    --right-top: 116px;
+  }
+}
+
+/* ---------- the time bar ---------- */
 
 .timebar {
+  position: absolute;
+  left: var(--left-gap);
+  right: var(--right-gap);
+  bottom: var(--s4);
   display: flex;
-  flex-direction: column;
-  gap: var(--s2);
-  padding: var(--s3) var(--s4);
-  border-bottom: 1px solid var(--border);
-  background: var(--bg);
+  align-items: center;
+  gap: var(--s3);
+  max-width: 720px;
+  margin: 0 auto;
+  padding: var(--s2);
+  pointer-events: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--panel);
+  box-shadow: var(--shadow-s);
 }
 
 .tb-row {
-  display: flex;
-  align-items: center;
-  gap: var(--s2);
+  display: contents;
 }
 
-.tb-row .speeds {
-  flex: 1;
+.speeds {
+  flex: none;
+  border: 0;
+  background: var(--well);
+}
+
+.speeds .seg {
+  padding: 0 var(--s2);
+}
+
+#play {
+  border-color: transparent;
+  background: transparent;
 }
 
 .tb-clock {
@@ -449,14 +520,29 @@ button {
   font-variant-numeric: tabular-nums;
 }
 
+#now {
+  order: 4;
+}
+
 #now.is-active {
   color: var(--muted);
 }
 
 .tb-scrub {
+  flex: 1;
+  order: 3;
   display: flex;
   flex-direction: column;
   gap: 6px;
+  min-width: 0;
+  /* The hour marks need room; a short scrubber goes without them. */
+  container-type: inline-size;
+}
+
+@container (max-width: 200px) {
+  .tb-hours {
+    display: none !important;
+  }
 }
 
 .scrub {
@@ -493,147 +579,90 @@ button {
   color: var(--subtle);
 }
 
-/* ---------- sidebar: tabs ---------- */
-
-.sb-tabs {
-  display: flex;
-  align-items: center;
-  gap: var(--s6);
-  padding: 0 var(--s2) 0 var(--s4);
-  border-bottom: 1px solid var(--border);
-}
-
-.tab {
-  position: relative;
-  height: 40px;
-  padding: 0 var(--s1);
-  border: 0;
-  background: none;
-  font: 500 12px/16px var(--ui);
-  color: var(--muted);
-}
-
-.tab[aria-selected='true'] {
-  color: var(--text);
-}
-
-.tab[aria-selected='true']::after {
-  content: '';
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: -1px;
-  height: 2px;
-  background: var(--text);
-}
-
-.sb-tabs-end {
-  flex: 1;
-}
-
-.sb-body {
-  position: relative;
-  flex: 1;
-  min-height: 0;
-}
+/* ---------- the panels ---------- */
 
 .tabpanel {
   position: absolute;
-  inset: 0;
+  top: 76px;
+  bottom: var(--s4);
   display: flex;
   flex-direction: column;
   min-height: 0;
+  pointer-events: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--panel);
+  box-shadow: var(--shadow-s);
+  overflow: hidden;
 }
 
-/* ---------- the rail: the sidebar folded ---------- */
+#panel-lines {
+  left: var(--s4);
+  width: 318px;
+}
 
-.rail {
+.app[data-sidebar='rail'] #panel-lines {
   display: none;
-  flex-direction: column;
+}
+
+#panel-train,
+#panel-station {
+  top: var(--right-top, 76px);
+  right: var(--s4);
+  width: 376px;
+}
+
+.float-head {
+  display: flex;
   align-items: center;
   gap: var(--s2);
-  width: var(--rail-w);
-  padding: var(--s3) 0;
+  padding: var(--s3) var(--s2) 0 var(--s4);
 }
 
-.rail .mark {
-  margin-bottom: var(--s3);
+.float-head h2 {
+  font: 500 18px/24px var(--ui);
 }
 
-.rail-btn {
-  display: grid;
-  place-items: center;
-  width: 36px;
-  height: 36px;
-  padding: 0;
-  border: 0;
-  border-radius: var(--r-sm);
-  background: transparent;
+.float-count {
+  font: 400 11px/14px var(--mono);
   color: var(--muted);
 }
 
-.rail-btn.is-active {
-  background: var(--surface);
-  color: var(--text);
+.float-end {
+  flex: 1;
 }
 
-@media (hover: hover) {
-  .rail-btn:hover {
-    background: var(--surface);
-    color: var(--text);
+/* Below 1200 px there is no room for both panels and the time bar between
+   them: a train's or a station's panel takes the lines panel's turn, and
+   closing it brings the lines back. */
+@media (max-width: 1199px) {
+  .app[data-tab='train'],
+  .app[data-tab='station'] {
+    --left-gap: 16px;
+  }
+
+  .app[data-tab='train'] #panel-lines,
+  .app[data-tab='station'] #panel-lines,
+  .app[data-tab='train'] .lines-chip,
+  .app[data-tab='station'] .lines-chip {
+    display: none;
   }
 }
 
-.app[data-sidebar='rail'] .rail {
-  display: flex;
-}
-
-.app[data-sidebar='rail'] .sb-main {
-  position: absolute;
-  width: 0;
-}
-
-.app[data-sidebar='rail'] .sb-brand,
-.app[data-sidebar='rail'] .sb-tabs,
-.app[data-sidebar='rail'] .sb-body,
-.app[data-sidebar='rail'] .sheet-handle {
-  display: none;
-}
-
-/* Folded, the time controls float at the foot of the map. */
-.app[data-sidebar='rail'] .timebar {
-  position: fixed;
-  z-index: 20;
-  left: calc(var(--rail-w) + (100vw - var(--rail-w)) / 2);
-  bottom: var(--s4);
-  flex-direction: row;
-  align-items: center;
-  gap: var(--s3);
-  width: min(720px, calc(100vw - var(--rail-w) - 140px));
-  padding: var(--s2);
-  border: 1px solid var(--border);
+/* The lines panel folded: a chip under the title that opens it again. */
+.lines-chip {
+  top: 72px;
+  left: var(--s4);
+  gap: var(--s2);
+  height: 36px;
   border-radius: var(--r-md);
-  box-shadow: var(--shadow-s);
-  transform: translateX(-50%);
+  color: var(--text);
+  cursor: pointer;
 }
 
-.app[data-sidebar='rail'] .tb-row {
-  display: contents;
-}
-
-.app[data-sidebar='rail'] .speeds {
-  flex: none;
-  border: 0;
-  padding: 0;
-}
-
-.app[data-sidebar='rail'] .tb-scrub {
-  flex: 1;
-  order: 3;
-}
-
-.app[data-sidebar='rail'] #now {
-  order: 4;
+.app[data-sidebar='open'] .lines-chip,
+.app.is-focus .lines-chip {
+  display: none;
 }
 
 /* ---------- lines tab ---------- */
@@ -648,18 +677,21 @@ button {
   display: flex;
   flex-direction: column;
   gap: var(--s3);
-  padding: var(--s4) var(--s3) var(--s2);
+  padding: var(--s3) var(--s3) var(--s2);
 }
 
 .regions {
   display: flex;
   gap: var(--s1);
+  padding: var(--s1);
+  border-radius: 8px;
+  background: var(--well);
 }
 
 .btn-region {
   flex: 1 1 auto;
   height: 28px;
-  padding: 0 var(--s3);
+  padding: 0 var(--s2);
   border: 0;
   border-radius: var(--r-sm);
   background: transparent;
@@ -1251,7 +1283,7 @@ button {
   padding: 0 var(--s2) 0 var(--s3);
   border: 1px solid var(--border);
   border-radius: var(--r-pill);
-  background: var(--raised);
+  background: var(--panel);
   box-shadow: var(--shadow-s);
   font: 400 12px/16px var(--ui);
   white-space: nowrap;
@@ -1280,7 +1312,6 @@ button {
   color: var(--muted);
 }
 
-.app[data-sidebar='rail'] .status-pill,
 .app.is-focus .status-pill {
   display: flex;
 }
@@ -1290,9 +1321,10 @@ button {
 }
 
 .follow-pill {
-  top: var(--s3);
+  top: var(--s4);
   left: 50%;
-  height: 36px;
+  height: 44px;
+  border-radius: var(--r-md);
   transform: translateX(-50%);
   font-weight: 500;
 }
@@ -1316,8 +1348,8 @@ button {
 .map-controls {
   position: absolute;
   z-index: 5;
-  right: var(--s3);
-  bottom: 40px;
+  right: calc(var(--right-gap) - 56px);
+  bottom: var(--s4);
   display: flex;
   flex-direction: column;
   gap: var(--s2);
@@ -1329,7 +1361,7 @@ button {
   padding: 2px;
   border: 1px solid var(--border);
   border-radius: var(--r-sm);
-  background: var(--raised);
+  background: var(--panel);
   box-shadow: var(--shadow-s);
 }
 
@@ -1358,11 +1390,24 @@ button {
 .attribution {
   position: absolute;
   z-index: 5;
-  right: var(--s3);
-  bottom: var(--s2);
+  /* In the 16 px between the top bar and the panels. */
+  top: 62px;
+  right: var(--s4);
+  max-width: calc(100% - var(--left-gap) - 32px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: right;
   font: 400 11px/14px var(--ui);
   color: var(--muted);
   text-shadow: 0 0 3px var(--bg), 0 0 3px var(--bg);
+}
+
+/* Under the caveat where that has dropped beneath the clock. */
+@media (max-width: 1180px) {
+  .attribution {
+    top: 108px;
+  }
 }
 
 .attribution a {
@@ -1374,10 +1419,6 @@ button {
   text-decoration: underline;
 }
 
-.app[data-sidebar='rail'] .attribution {
-  bottom: 2px;
-}
-
 /* The hover card over a train. */
 .tooltip {
   position: absolute;
@@ -1386,7 +1427,7 @@ button {
   padding: var(--s3);
   border: 1px solid var(--border);
   border-radius: var(--r-md);
-  background: var(--raised);
+  background: var(--panel);
   box-shadow: var(--shadow-m);
   pointer-events: none;
   transform: translate(-50%, calc(-100% - 14px));
@@ -1453,7 +1494,8 @@ button {
   position: absolute;
   z-index: 8;
   top: 50%;
-  left: 50%;
+  /* In the middle of the map between the panels, not of the window. */
+  left: calc(var(--left-gap) + (100% - var(--left-gap) - var(--right-gap)) / 2);
   display: flex;
   flex-direction: column;
   gap: var(--s3);
@@ -1461,7 +1503,7 @@ button {
   padding: var(--s6);
   border: 1px solid var(--border);
   border-radius: var(--r-lg);
-  background: var(--raised);
+  background: var(--panel);
   box-shadow: var(--shadow-m);
   transform: translate(-50%, -50%);
 }
@@ -1539,6 +1581,120 @@ button {
   outline: none;
 }
 
+/* ---------- details from the design's components ---------- */
+
+/* The primary button: KAI red, for the one action a panel leads with. */
+.btn-primary {
+  border-color: var(--primary);
+  background: var(--primary);
+  color: var(--on-primary);
+}
+
+@media (hover: hover) {
+  .btn-primary:hover {
+    border-color: #9e1d1d;
+    background: #9e1d1d;
+  }
+}
+
+/* The live dot: the clock is on the wall clock and running. */
+.live-dot {
+  display: none;
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--primary);
+}
+
+.app.is-live .live-dot {
+  display: inline-block;
+}
+
+.sb-running,
+.status-count {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s2);
+}
+
+.filter input:focus {
+  border-color: var(--text);
+  outline: none;
+}
+
+/* A stop whose time is estimated: a dashed dot, as the stop node draws it. */
+.tl.is-est .tl-dot {
+  border-style: dashed;
+}
+
+.tl.is-est.is-done .tl-dot {
+  background: var(--bg);
+}
+
+/* ---------- dark mode: the same layout in the design's dark tokens ---------- */
+
+[data-theme='dark'] {
+  --bg: #0f1115;
+  --surface: #16191e;
+  --raised: #1e2228;
+  --border: #2b3038;
+  --text: #e8ebef;
+  --muted: #9aa3ae;
+  --subtle: #7f8893;
+  --accent-text: #ff8a80;
+  --panel: #16191e;
+  --well: #0f1115;
+  --shadow-s: 0 1px 2px rgb(0 0 0 / 0.4);
+  --shadow-m: 0 6px 20px rgb(0 0 0 / 0.5), 0 1px 3px rgb(0 0 0 / 0.4);
+  color-scheme: dark;
+}
+
+[data-theme='dark'] .screen {
+  background: #0b0d11;
+}
+
+/* A line's colour, lifted on the dark panels as on the dark map. */
+[data-theme='dark'] .chip-dot,
+[data-theme='dark'] .st-lines i,
+[data-theme='dark'] .board-train::before,
+[data-theme='dark'] .tip-line::before,
+[data-theme='dark'] .progress span {
+  background: oklch(from var(--chip) max(l, 0.74) c h);
+}
+
+[data-theme='dark'] .tl::before,
+[data-theme='dark'] .now-row::before {
+  background: oklch(from var(--chip) max(l, 0.74) c h);
+}
+
+[data-theme='dark'] .tl-dot {
+  border-color: oklch(from var(--chip) max(l, 0.74) c h);
+}
+
+[data-theme='dark'] .tl.is-done::before {
+  background: var(--subtle);
+}
+
+[data-theme='dark'] .tl.is-done .tl-dot {
+  border-color: var(--subtle);
+}
+
+[data-theme='dark'] .tl.is-current .tl-dot,
+[data-theme='dark'] .now-row .tl-dot {
+  background: oklch(from var(--chip) max(l, 0.74) c h);
+  border-color: var(--text);
+}
+
+[data-theme='dark'] .attribution {
+  text-shadow: 0 0 3px #0b0d11, 0 0 3px #0b0d11;
+}
+
+[data-theme='dark'] .station-flag {
+  background: var(--text);
+  color: var(--bg);
+}
+
 /* ---------- phone ---------- */
 
 .topbar,
@@ -1547,25 +1703,28 @@ button {
 }
 
 @media (max-width: 760px) {
+  /* 68 px of time bar: a 44 px touch target with its padding. */
   :root {
-    --tb-h: 64px;
+    --tb-h: 68px;
   }
 
-  .app,
-  .app[data-sidebar='rail'] {
-    display: block;
-    position: relative;
+  .app {
+    --sheet-h: 132px;
   }
 
-  .screen {
-    position: absolute;
-    inset: 0;
+  .app[data-sheet='half'] {
+    --sheet-h: 52vh;
+    --sheet-h: 52dvh;
   }
 
-  .rail,
+  .app[data-sheet='full'] {
+    --sheet-h: calc(100dvh - var(--tb-h) - 104px);
+  }
+
   .sb-brand,
   .map-controls,
-  .sb-tabs .icon-btn-quiet {
+  .lines-chip,
+  .float-head .icon-btn {
     display: none !important;
   }
 
@@ -1582,21 +1741,22 @@ button {
     padding: 0 var(--s2);
     border: 1px solid var(--border);
     border-radius: var(--r-md);
-    background: var(--raised);
+    background: var(--panel);
     box-shadow: var(--shadow-s);
   }
 
   .topbar-count {
     flex: 1;
     text-align: right;
+    white-space: nowrap;
     font: 400 12px/18px var(--ui);
     color: var(--muted);
   }
 
-  .status-pill,
-  .app[data-sidebar='rail'] .status-pill {
+  .status-pill {
     display: flex;
     top: 68px;
+    left: var(--s3);
     height: 26px;
   }
 
@@ -1616,57 +1776,70 @@ button {
 
   /* One line, just above the sheet, wherever the sheet is. */
   .attribution {
+    top: auto;
     left: var(--s3);
+    right: var(--s3);
     bottom: calc(var(--tb-h) + var(--sheet-h) + 4px);
+    max-width: none;
     font-size: 10px;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    text-align: right;
     transition: bottom 200ms ease-out;
   }
 
-  /* The sidebar becomes a bottom sheet over the time bar. */
-  .app {
-    --sheet-h: 132px;
-  }
-
-  .sidebar,
-  .app[data-sidebar='rail'] .sidebar {
-    position: absolute;
-    z-index: 10;
-    left: 0;
-    right: 0;
+  /* The panels share one bottom sheet over the time bar: the lines, or a
+     train's or a station's in their place. */
+  .sidebar {
+    top: auto;
     bottom: var(--tb-h);
     display: flex;
+    flex-direction: column;
     height: var(--sheet-h);
+    pointer-events: auto;
     border: 1px solid var(--border);
     border-bottom: 0;
     border-radius: var(--r-lg) var(--r-lg) 0 0;
+    background: var(--panel);
     transition: height 200ms ease-out;
   }
 
-  .app[data-sheet='half'] {
-    --sheet-h: 52vh;
-    --sheet-h: 52dvh;
+  .sb-main {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
   }
 
-  .app[data-sheet='full'] {
-    --sheet-h: calc(100dvh - var(--tb-h) - 104px);
+  .sb-body {
+    position: relative;
+    display: block;
+    flex: 1;
+    min-height: 0;
   }
 
-  .app[data-sidebar='rail'] .sb-main {
-    position: static;
-    width: 100%;
+  .app[data-sheet='peek'] .sb-body {
+    overflow: hidden;
   }
 
-  .app[data-sidebar='rail'] .sb-tabs,
-  .app[data-sidebar='rail'] .sb-body,
+  .tabpanel,
+  #panel-train,
+  #panel-station {
+    inset: 0;
+    width: auto;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+
+  /* No folding on a phone: the sheet is the fold. */
+  .app[data-sidebar='rail'] #panel-lines:not([hidden]) {
+    display: flex;
+  }
+
+  .float-head {
+    padding: var(--s1) var(--s4) 0;
+  }
+
   .sheet-handle {
-    display: flex !important;
-  }
-
-  .sheet-handle {
+    display: flex;
     justify-content: center;
     align-items: center;
     height: 20px;
@@ -1682,50 +1855,34 @@ button {
     background: var(--border);
   }
 
-  .sb-tabs {
-    flex: none;
-    touch-action: none;
-  }
-
-  .app[data-sheet='peek'] .sb-body {
-    overflow: hidden;
-  }
-
   /* The time bar, pinned to the foot of the screen. */
-  .timebar,
-  .app[data-sidebar='rail'] .timebar {
+  .timebar {
     position: fixed;
     z-index: 11;
     left: 0;
     right: 0;
     bottom: 0;
-    width: auto;
     height: var(--tb-h);
-    flex-direction: row;
-    justify-content: center;
+    max-width: none;
+    margin: 0;
     padding: var(--s3) var(--s3) max(var(--s3), env(safe-area-inset-bottom));
     border: 0;
     border-top: 1px solid var(--border);
     border-radius: 0;
     box-shadow: none;
-    transform: none;
   }
 
-  .tb-row,
-  .app[data-sidebar='rail'] .tb-row {
+  .tb-row {
     display: flex;
+    align-items: center;
+    gap: 6px;
     width: 100%;
   }
 
-  .tb-row .speeds {
-    flex: none;
-    border: 0;
-    padding: 0;
-    background: var(--surface);
-  }
-
   .tb-row .seg {
-    padding: 0 9px;
+    height: 44px;
+    min-width: 40px;
+    padding: 0 6px;
   }
 
   .tb-clock {
@@ -1733,11 +1890,6 @@ button {
     flex: 1;
     text-align: right;
     white-space: nowrap;
-  }
-
-  #play {
-    border-color: transparent;
-    background: transparent;
   }
 
   .tb-scrub {
@@ -1754,9 +1906,34 @@ button {
     width: 240px;
   }
 
+  /* Touch targets of at least 44 px. */
+  #play,
+  .tb-row #now,
+  .pane-close,
+  .topbar .icon-btn {
+    min-width: 44px;
+    height: 44px;
+  }
+
+  .chip,
+  .group-toggle,
+  .btn-region,
+  .filter input,
+  .link-btn {
+    min-height: 44px;
+  }
+
+  .topbar .select select {
+    height: 44px;
+  }
+
   .app.is-focus .sidebar,
   .app.is-focus .topbar {
     display: none;
+  }
+
+  .loading-card {
+    left: 50%;
   }
 }
 

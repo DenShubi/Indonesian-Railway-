@@ -62,10 +62,35 @@ export const GROUND = {
   halo: '#ffffff',
 } as const;
 
+export type Ground = { readonly [K in keyof typeof GROUND]: string };
+
+/**
+ * The dark map: near-black land a step above a blacker sea, the design's dark
+ * Map land and Map water tokens, so the railway is again the only colour.
+ */
+export const GROUND_DARK: Ground = {
+  land: '#1a1d22',
+  landAlt: '#1c1f25',
+  water: '#0b0d11',
+  green: '#1b1f21',
+  sand: '#1e1f23',
+  ice: '#202329',
+  building: '#23272d',
+  roadFill: '#262a31',
+  roadCasing: '#1e2127',
+  rail: '#2b3038',
+  boundary: '#2b3038',
+  label: '#7f8893',
+  halo: '#0f1115',
+};
+
+/** The light ground, for the functions that take either. */
+const LIGHT: Ground = GROUND;
+
 /** Clutter that competes with the trains: shields, pins, house numbers. */
 const HIDE = /poi|housenumber|shield|ferry|aerodrome-label|airport-label/i;
 
-function fillColour(id: string): string {
+function fillColour(id: string, GROUND: Ground): string {
   if (/water|ocean|sea|lake|river|bay|dock|swimming/i.test(id)) return GROUND.water;
   if (/building/i.test(id)) return GROUND.building;
   if (/wood|forest|park|grass|green|scrub|golf|pitch|cemetery|farm|orchard|vineyard|garden|zoo|allotment/i.test(id)) {
@@ -76,7 +101,7 @@ function fillColour(id: string): string {
   return GROUND.landAlt;
 }
 
-function lineColour(id: string): string {
+function lineColour(id: string, GROUND: Ground): string {
   if (/boundary|admin/i.test(id)) return GROUND.boundary;
   if (/water|river|stream|canal|waterway|dock/i.test(id)) return GROUND.water;
   if (/rail|transit|tram|funicular|subway/i.test(id)) return GROUND.rail;
@@ -90,7 +115,7 @@ function lineColour(id: string): string {
  * layer list changes without notice, and a layer that has no such paint property is
  * not worth failing the whole map over.
  */
-export function flattenBasemap(map: MapLibreMap): void {
+export function flattenBasemap(map: MapLibreMap, GROUND: Ground = LIGHT): void {
   const layers = map.getStyle()?.layers ?? [];
 
   for (const layer of layers) {
@@ -119,7 +144,7 @@ export function flattenBasemap(map: MapLibreMap): void {
         break;
 
       case 'fill': {
-        const colour = fillColour(id);
+        const colour = fillColour(id, GROUND);
         set('fill-color', colour);
         set('fill-outline-color', colour);
         set('fill-pattern', undefined);
@@ -127,7 +152,7 @@ export function flattenBasemap(map: MapLibreMap): void {
       }
 
       case 'line':
-        set('line-color', lineColour(id));
+        set('line-color', lineColour(id, GROUND));
         set('line-pattern', undefined);
         break;
 
@@ -153,7 +178,7 @@ export function flattenBasemap(map: MapLibreMap): void {
  * Softens the Liberty building extrusions so trains and track stay readable through
  * dense blocks around Surabaya Gubeng and Pasar Turi.
  */
-export function tuneBuildings(map: MapLibreMap): void {
+export function tuneBuildings(map: MapLibreMap, GROUND: Ground = LIGHT): void {
   if (!map.getLayer(BUILDING_LAYER)) return;
   map.setPaintProperty(BUILDING_LAYER, 'fill-extrusion-color', GROUND.building);
   map.setPaintProperty(BUILDING_LAYER, 'fill-extrusion-opacity', 0.55);

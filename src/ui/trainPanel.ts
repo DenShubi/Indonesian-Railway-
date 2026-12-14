@@ -44,7 +44,8 @@ export function renderTrainPanel(net: Network, state: TrainState, time: number, 
       `<p class="status"><strong>${esc(stopName(bundle, state.toStop))}</strong> ` +
       `<span class="t">${timeMarkup(state.toArrival, isEstimated(next))}</span> ${relative(state.toArrival - time)}</p>`;
 
-  // The next stop is in the diagram, so its mark is explained with the rest.
+  // The next stop is in the diagram, so its mark is explained with the rest. A
+  // stop whose time is estimated has a dashed dot, as the design's stop node.
   let marked = false;
   const stops = frames.map((frame, index) => ({ frame, index })).filter(({ frame }) => isStop(frame));
   const lastStop = stops[stops.length - 1]?.index ?? -1;
@@ -68,7 +69,7 @@ export function renderTrainPanel(net: Network, state: TrainState, time: number, 
     const arr = index === stops[0].index ? '–' : timeMarkup(arrival, estimated);
     const dep = index === lastStop ? '–' : timeMarkup(departure, estimated);
     rows.push(
-      `<li class="tl${done ? ' is-done' : ''}${current ? ' is-current' : ''}">` +
+      `<li class="tl${done ? ' is-done' : ''}${current ? ' is-current' : ''}${estimated ? ' is-est' : ''}">` +
         `<span class="tl-dot"></span>` +
         `<span class="tl-name">${esc(stopName(bundle, code))}</span>` +
         `<span class="tl-t">${arr}</span><span class="tl-t">${dep}</span>` +
@@ -96,7 +97,7 @@ export function renderTrainPanel(net: Network, state: TrainState, time: number, 
             <span>${timeMarkup(frames[0][1], isEstimated(frames[0]))} &rarr; ${timeMarkup(last[0], isEstimated(last))}</span></div>
         </div>
         <div class="tp-follow">
-          <button class="btn btn-wide${follow ? ' is-active' : ''}" type="button" data-action="follow" aria-pressed="${follow}">
+          <button class="btn btn-wide ${follow ? 'is-active' : 'btn-primary'}" type="button" data-action="follow" aria-pressed="${follow}">
             ${icon(follow ? 'rotate' : 'locate')}${follow ? 'Following &middot; Stop' : 'Follow this train'}
           </button>
         </div>

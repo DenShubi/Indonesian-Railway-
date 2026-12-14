@@ -92,6 +92,7 @@ export function initHud(
   let lastPlaying: boolean | null = null;
   let lastSpeed = -1;
   let lastLive: boolean | null = null;
+  let lastLiveDot: boolean | null = null;
   let lastScrub = -1;
   return {
     setRegion(region: BundleRegion | null) {
@@ -113,6 +114,12 @@ export function initHud(
         playEl.innerHTML = icon(clock.playing ? 'pause' : 'play');
         playEl.setAttribute('aria-label', clock.playing ? 'Pause' : 'Play');
         lastPlaying = clock.playing;
+      }
+      const live = clock.live && clock.playing;
+      if (live !== lastLiveDot) {
+        // The red dot: the clock is the wall clock, and running.
+        document.getElementById('app')?.classList.toggle('is-live', live);
+        lastLiveDot = live;
       }
       if (clock.live !== lastLive) {
         nowEl.classList.toggle('is-active', clock.live);

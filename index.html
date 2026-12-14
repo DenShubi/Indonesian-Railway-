@@ -6,30 +6,36 @@
   <title>Indonesian Railway Visualizer — Every Train on Java</title>
   <meta name="description" content="A 3D map of every train on Java, animated from the published GAPEKA 2026 timetables." />
   <meta name="theme-color" content="#ffffff" />
+  <!-- The theme is chosen before the first paint, so a dark-mode visitor never
+       sees a white flash: a choice saved earlier, else the system's. -->
+  <script>
+    try {
+      var saved = localStorage.getItem('jtv-theme');
+      var dark = saved ? saved === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
+      document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+    } catch (e) {
+      document.documentElement.dataset.theme = 'light';
+    }
+  </script>
   <link rel="preconnect" href="https://tiles.openfreemap.org" crossorigin />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;500&family=JetBrains+Mono:wght@400;500&display=swap" />
 </head>
 <body>
-  <!-- One docked sidebar holds the clock, the time controls and the Lines, Train
-       and Station tabs; the map takes the rest of the width. The sidebar folds to a
-       rail, and focus mode hides it altogether. On a phone the same tabs sit in a
-       bottom sheet and the time bar is pinned under it. -->
+  <!-- Version 1 of the design, in both themes: panels float over a full-window
+       map. A top bar carries the title and view, the caveat and the clock; the
+       lines panel sits on the left, a train's or a station's panel on the right,
+       and the time bar between them. The lines panel folds to a chip, and focus
+       mode hides everything but the map. On a phone the panels share one bottom
+       sheet and the time bar is pinned under it. -->
   <div id="app" class="app is-loading" data-sidebar="open">
     <aside id="sidebar" class="sidebar" aria-label="Timetable">
-      <nav class="rail" aria-label="Panels">
-        <span class="mark" data-icon="train" aria-hidden="true"></span>
-        <button class="rail-btn" type="button" data-tab-open="lines" aria-label="Lines" data-icon="layers"></button>
-        <button class="rail-btn" type="button" data-tab-open="train" aria-label="Train" data-icon="train"></button>
-        <button class="rail-btn" type="button" data-tab-open="station" aria-label="Station" data-icon="mapPin"></button>
-        <button class="rail-btn" type="button" data-sidebar-toggle aria-label="Show the sidebar" data-icon="panelLeft"></button>
-      </nav>
-
       <div class="sb-main">
         <header class="sb-brand">
           <div class="sb-title-row">
             <span class="mark" data-icon="train" aria-hidden="true"></span>
             <h1 class="sb-title"><span class="hud-title">Every Train on Java</span></h1>
+            <span class="sb-divider" aria-hidden="true"></span>
             <label class="select">
               <span class="sr-only">View</span>
               <select class="region-select" aria-label="View"></select>
@@ -39,9 +45,9 @@
           <div class="sb-clock-row">
             <span class="sb-clock js-clock">--:--:--</span>
             <span class="sb-zone">WIB</span>
-            <span class="sb-count js-count">Loading&hellip;</span>
+            <span class="sb-running"><span class="live-dot" aria-hidden="true"></span><span class="sb-count js-count">Loading&hellip;</span></span>
           </div>
-          <p class="sb-note"><span data-icon="info" aria-hidden="true"></span>Scheduled positions from GAPEKA 2026, not live GPS</p>
+          <p class="sb-note"><span data-icon="info" aria-hidden="true"></span>Scheduled positions, not live GPS</p>
         </header>
 
         <section id="timebar" class="timebar" aria-label="Time of day">
@@ -60,20 +66,18 @@
 
         <div class="sheet-handle" aria-hidden="true"><span></span></div>
 
-        <div class="sb-tabs" role="tablist" aria-label="Panels">
-          <button class="tab" type="button" role="tab" id="tab-lines" data-tab="lines" aria-controls="panel-lines">Lines</button>
-          <button class="tab" type="button" role="tab" id="tab-train" data-tab="train" aria-controls="panel-train">Train</button>
-          <button class="tab" type="button" role="tab" id="tab-station" data-tab="station" aria-controls="panel-station">Station</button>
-          <span class="sb-tabs-end"></span>
-          <button class="icon-btn icon-btn-quiet" type="button" data-sidebar-toggle aria-label="Fold the sidebar to a rail" data-icon="panelLeft"></button>
-        </div>
-
         <div class="sb-body">
-          <div id="panel-lines" class="tabpanel" role="tabpanel" aria-labelledby="tab-lines">
+          <section id="panel-lines" class="tabpanel" aria-labelledby="lines-title">
+            <div class="float-head">
+              <h2 id="lines-title">Lines</h2>
+              <span class="float-count js-lines-count"></span>
+              <span class="float-end"></span>
+              <button class="icon-btn icon-btn-quiet" type="button" data-sidebar-toggle aria-label="Fold the lines panel" data-icon="panelLeft"></button>
+            </div>
             <div id="lines" class="lines"></div>
-          </div>
-          <div id="panel-train" class="tabpanel" role="tabpanel" aria-labelledby="tab-train" hidden></div>
-          <div id="panel-station" class="tabpanel" role="tabpanel" aria-labelledby="tab-station" hidden></div>
+          </section>
+          <section id="panel-train" class="tabpanel" aria-label="Train" hidden></section>
+          <section id="panel-station" class="tabpanel" aria-label="Station" hidden></section>
         </div>
       </div>
     </aside>
@@ -101,11 +105,16 @@
            caveat is on screen in every state. -->
       <div class="status-pill">
         <span class="status-clock js-clock">--:--:--</span>
-        <span class="status-count js-count"></span>
+        <span class="status-count"><span class="live-dot" aria-hidden="true"></span><span class="js-count"></span></span>
         <span class="status-note">Scheduled positions, not live GPS</span>
       </div>
 
       <div id="follow-pill" class="float-pill follow-pill" hidden></div>
+
+      <!-- The dark layout's folded lines panel: a chip that opens it again. -->
+      <button class="float-pill lines-chip" type="button" data-sidebar-toggle aria-label="Show the lines panel">
+        <span data-icon="panelLeft" aria-hidden="true"></span><strong>Lines</strong><span class="muted js-lines-shown"></span>
+      </button>
 
       <div class="map-controls" aria-label="Map controls">
         <div class="ctl-group">
@@ -114,7 +123,7 @@
         </div>
         <div class="ctl-group">
           <button class="ctl" type="button" id="reset-view" aria-label="Reset the view" data-icon="rotate"></button>
-          <button class="ctl" type="button" id="daylight" aria-pressed="true" aria-label="Time-of-day shading"></button>
+          <button class="ctl" type="button" id="theme" aria-pressed="false" aria-label="Dark mode"></button>
           <button class="ctl" type="button" id="focus" aria-label="Focus mode (F)" data-icon="maximize"></button>
         </div>
       </div>

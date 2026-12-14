@@ -226,6 +226,14 @@ export function addStationLayers(map: MapLibreMap, net: Network, corridors: Corr
   });
 }
 
+/** Station dots and labels for the light map or the dark one. */
+export function setStationTheme(map: MapLibreMap, dark: boolean): void {
+  if (!map.getLayer(STATION_CIRCLE_LAYER)) return;
+  map.setPaintProperty(STATION_CIRCLE_LAYER, 'circle-stroke-color', dark ? '#0f1115' : '#2b3238');
+  map.setPaintProperty(STATION_LABEL_LAYER, 'text-color', dark ? '#e8ebef' : '#23282e');
+  map.setPaintProperty(STATION_LABEL_LAYER, 'text-halo-color', dark ? '#0f1115' : '#ffffff');
+}
+
 /** Show only the given regions' stations; an empty set means the island view. */
 export function setVisibleStationRegions(map: MapLibreMap, regions: Set<RegionId>): void {
   if (map.getLayer(STATION_CIRCLE_LAYER)) {

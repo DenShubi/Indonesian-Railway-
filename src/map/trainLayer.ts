@@ -26,6 +26,7 @@ import {
   WebGLRenderer,
 } from 'three';
 import type { TrainState } from '../sim/trains';
+import { brighten } from './color';
 
 /** Room for far more trains than Wilayah 8 runs, so expansion needs no change here. */
 const CAPACITY = 512;
@@ -48,9 +49,9 @@ const RAIL_HEIGHT = 1.6;
  * vehicle is a sensible marker, but with a whole island on screen the same 20 px
  * swamps the line it is running on.
  */
-const MIN_PIXEL_LENGTH = 20;
-const MIN_PIXEL_WIDTH = 5;
-const MIN_PIXEL_HEIGHT = 3.5;
+const MIN_PIXEL_LENGTH = 22;
+const MIN_PIXEL_WIDTH = 7;
+const MIN_PIXEL_HEIGHT = 4.5;
 /** Fraction of the minimum sizes used at the widest zooms. */
 const FAR_SHRINK = 0.45;
 
@@ -77,6 +78,7 @@ export class TrainLayer implements CustomLayerInterface {
   private states: TrainState[] = [];
   private selectedId: string | null = null;
   private colors = new Map<string, Color>();
+  private readonly routeColors: Record<string, string>;
 
   private readonly matrix = new Matrix4();
   private readonly position = new Vector3();
@@ -90,8 +92,14 @@ export class TrainLayer implements CustomLayerInterface {
 
   /** routeId -> colour, taken from the bundle. */
   constructor(routeColors: Record<string, string>) {
-    for (const [route, hex] of Object.entries(routeColors)) {
-      this.colors.set(route, new Color(hex));
+    this.routeColors = routeColors;
+    this.setTheme(false);
+  }
+
+  /** Colour the fleet for the light map, or with each colour lifted for the dark one. */
+  setTheme(dark: boolean): void {
+    for (const [route, hex] of Object.entries(this.routeColors)) {
+      this.colors.set(route, new Color(dark ? brighten(hex) : hex));
     }
   }
 

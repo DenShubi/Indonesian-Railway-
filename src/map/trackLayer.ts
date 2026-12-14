@@ -20,7 +20,7 @@ import type { FeatureCollection, LineString } from 'geojson';
 import type { Bundle, RouteId, SegmentKey } from '../data/bundle';
 import { isVisible, type Visibility } from '../sim/trains';
 import { BUILDING_LAYER, GROUND } from './basemap';
-import { contrast, darkenTo } from './color';
+import { brighten, contrast, darkenTo } from './color';
 
 export const TRACK_SOURCE = 'jtv-tracks';
 export const TRACK_CASING_LAYER = 'jtv-track-casing';
@@ -170,6 +170,8 @@ export function casingColor(color: string): string | null {
 interface TrackProps {
   segment: SegmentKey;
   color: string;
+  /** The colour as the dark map draws it: lifted to a bright tone of its hue. */
+  night: string;
   /** A darker casing for a colour under 3:1 on the land; '' for the white one. */
   casing: string;
 }
@@ -195,7 +197,7 @@ export function trackFeatures(
         type: 'Feature' as const,
         // The segment's own coordinate array, shared rather than copied.
         geometry: { type: 'LineString' as const, coordinates: bundle.segments[use.key].c },
-        properties: { segment: use.key, color, casing },
+        properties: { segment: use.key, color, night: brighten(color), casing },
       };
     }),
   };
@@ -211,7 +213,6 @@ export function addTrackLayers(
 
   // Beneath the building extrusions, so the city sits on top of the ground plane.
   const before = map.getLayer(BUILDING_LAYER) ? BUILDING_LAYER : undefined;
-  const cased = ['!=', ['get', 'casing'], ''];
 
   map.addLayer(
     {
@@ -220,20 +221,10 @@ export function addTrackLayers(
       source: TRACK_SOURCE,
       layout: { 'line-join': 'round', 'line-cap': 'round' },
       paint: {
-        // A white casing rather than a dark one: over the flattened basemap the
-        // lines read as a transit map's ribbons, which is how Mini Tokyo 3D draws
-        // its railways. A dark halo only muddies the colour. The exception is a
-        // line too light to hold 3:1 on the land, which a darker rim of its own
-        // hue outlines at every zoom.
-        'line-color': ['case', cased, ['get', 'casing'], '#ffffff'],
-        // The white is faded out at region scale: there the casing is wider than
-        // the line it wraps, and a whole network of them washes the colours out.
-        'line-opacity': [
-          'interpolate', ['linear'], ['zoom'],
-          8, ['case', cased, 1, 0],
-          11, ['case', cased, 1, 0.9],
-        ],
-        'line-width': ['interpolate', ['linear'], ['zoom'], 7, 3.2, 11, 6, 15, 11],
+        ...casingPaint(false),
+        // Wide enough that the lines read as a transit map's ribbons from the
+        // island down to a single station.
+        'line-width': ['interpolate', ['linear'], ['zoom'], 5, 4, 7, 5.4, 9, 6.6, 11, 8.4, 15, 13],
       } as never,
     },
     before,
@@ -247,11 +238,51 @@ export function addTrackLayers(
       layout: { 'line-join': 'round', 'line-cap': 'round' },
       paint: {
         'line-color': ['get', 'color'],
-        'line-width': ['interpolate', ['linear'], ['zoom'], 7, 1.6, 11, 3.2, 15, 6],
+        'line-width': ['interpolate', ['linear'], ['zoom'], 5, 2.4, 7, 3.2, 9, 4, 11, 5, 15, 8],
       },
     },
     before,
   );
+}
+
+/** The ground colour the dark map's casing takes: a halo of the night itself. */
+const NIGHT_HALO = '#0f1115';
+
+/**
+ * The casing's colour and opacity. On the light map, a white casing rather than
+ * a dark one: over the flattened basemap the lines read as a transit map's
+ * ribbons, which is how Mini Tokyo 3D draws its railways, where a dark halo only
+ * muddies the colour. The exception is a line too light to hold 3:1 on the land,
+ * which a darker rim of its own hue outlines at every zoom. On the dark map every
+ * line is bright enough by itself, and the casing is a dark halo.
+ *
+ * Either halo fades out at region scale: there the casing is wider than the line
+ * it wraps, and a whole network of them washes the colours out.
+ */
+function casingPaint(dark: boolean): Record<string, unknown> {
+  const cased = ['!=', ['get', 'casing'], ''];
+  return dark
+    ? {
+        'line-color': NIGHT_HALO,
+        'line-opacity': ['interpolate', ['linear'], ['zoom'], 8, 0, 11, 0.9],
+      }
+    : {
+        'line-color': ['case', cased, ['get', 'casing'], '#ffffff'],
+        'line-opacity': [
+          'interpolate', ['linear'], ['zoom'],
+          8, ['case', cased, 1, 0],
+          11, ['case', cased, 1, 0.9],
+        ],
+      };
+}
+
+/** Draw the track for the light map or the dark one. */
+export function setTrackTheme(map: MapLibreMap, dark: boolean): void {
+  if (!map.getLayer(TRACK_LINE_LAYER)) return;
+  map.setPaintProperty(TRACK_LINE_LAYER, 'line-color', ['get', dark ? 'night' : 'color']);
+  for (const [prop, value] of Object.entries(casingPaint(dark))) {
+    map.setPaintProperty(TRACK_CASING_LAYER, prop as never, value as never);
+  }
 }
 
 /** Redraw the track for the routes now visible. */

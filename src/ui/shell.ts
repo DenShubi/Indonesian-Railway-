@@ -1,8 +1,8 @@
 /**
- * The frame around the map: the sidebar's tabs, folding it to a rail, focus
- * mode, the phone's bottom sheet, and the map's own controls.
+ * The frame around the map: which panels show, folding the lines panel, focus
+ * mode, dark mode, the phone's bottom sheet, and the map's own controls.
  *
- * Focus mode hides the sidebar and the controls so the map has the window. It
+ * Focus mode hides the panels and the controls so the map has the window. It
  * deliberately does not ask the browser for fullscreen: a real fullscreen
  * request can be refused, can hang behind a prompt, or - inside an embedded
  * frame - never settle at all. The caveat that positions are scheduled, not
@@ -17,19 +17,26 @@ export type Sheet = 'peek' | 'half' | 'full';
 const TABS: readonly Tab[] = ['lines', 'train', 'station'];
 const SHEETS: readonly Sheet[] = ['peek', 'half', 'full'];
 
-/** Below this width the sidebar is a bottom sheet. */
+/** Below this width the panels share a bottom sheet. */
 export const PHONE_QUERY = '(max-width: 760px)';
 
 export interface Shell {
   readonly tab: Tab;
-  /** Show a tab; on a phone, raise the sheet so it can be read. */
+  /** Show the lines alone, or a train's or a station's panel; on a phone, raise the sheet so it can be read. */
   setTab(tab: Tab, reveal?: boolean): void;
   readonly focus: boolean;
   setFocus(on: boolean): void;
-  /** True while the sidebar is a bottom sheet. */
+  /** True while the panels share a bottom sheet. */
   readonly phone: boolean;
   /** Move the phone's bottom sheet. */
   setSheet(state: Sheet): void;
+  /** True in dark mode. */
+  readonly dark: boolean;
+  /**
+   * True while the panels float over the map (everywhere but a phone): the
+   * lines panel stays open beside a train's or a station's.
+   */
+  readonly floating: boolean;
 }
 
 export interface ShellEvents {
@@ -37,21 +44,27 @@ export interface ShellEvents {
   reset(): void;
   /** The layout around the map changed size. */
   resized(): void;
+  /** Dark mode went on or off. */
+  theme(dark: boolean): void;
 }
+
+const THEME_KEY = 'jtv-theme';
 
 export function initShell(map: MapLibreMap, on: ShellEvents): Shell {
   const app = document.getElementById('app') as HTMLElement;
   const focusPill = document.getElementById('focus-pill') as HTMLElement;
-  const daylight = document.getElementById('daylight') as HTMLButtonElement;
+  const themeButton = document.getElementById('theme') as HTMLButtonElement;
   const phoneQuery = window.matchMedia(PHONE_QUERY);
   hydrateIcons();
 
   let tab: Tab = 'lines';
   let focus = false;
+  /** True while the panels float over the map: everywhere but a phone. */
+  const floating = () => !phoneQuery.matches;
 
   const relayout = () => {
-    // MapLibre needs telling when its container changes size; the grid settles
-    // over a frame or two.
+    // MapLibre needs telling when its container changes size; the layout
+    // settles over a frame or two.
     requestAnimationFrame(() => {
       map.resize();
       on.resized();
@@ -59,43 +72,29 @@ export function initShell(map: MapLibreMap, on: ShellEvents): Shell {
     window.setTimeout(() => map.resize(), 220);
   };
 
-  /* ---------- tabs ---------- */
+  /* ---------- panels ---------- */
 
+  /**
+   * Which panel shows beside the lines: the lines alone, a train's or a
+   * station's. With room, the lines panel stays open and the other opens on the
+   * right; on a phone they take turns in the one sheet.
+   */
   function setTab(next: Tab, reveal = false): void {
     tab = next;
     for (const name of TABS) {
-      const button = document.getElementById(`tab-${name}`) as HTMLElement;
       const panel = document.getElementById(`panel-${name}`) as HTMLElement;
-      button.setAttribute('aria-selected', String(name === next));
-      button.tabIndex = name === next ? 0 : -1;
-      panel.hidden = name !== next;
+      panel.hidden = floating() ? name !== 'lines' && name !== next : name !== next;
     }
-    for (const button of document.querySelectorAll<HTMLElement>('[data-tab-open]')) {
-      button.classList.toggle('is-active', button.dataset['tabOpen'] === next);
-    }
+    app.dataset['tab'] = next;
     if (reveal && phoneQuery.matches && app.dataset['sheet'] === 'peek') setSheet('half');
   }
 
-  for (const button of document.querySelectorAll<HTMLElement>('[data-tab]')) {
-    button.addEventListener('click', () => setTab(button.dataset['tab'] as Tab, true));
-  }
-
-  // Arrow keys move along the tabs, as a tablist does.
-  document.querySelector('.sb-tabs')?.addEventListener('keydown', (event) => {
-    const key = (event as KeyboardEvent).key;
-    if (key !== 'ArrowRight' && key !== 'ArrowLeft') return;
-    const step = key === 'ArrowRight' ? 1 : -1;
-    const next = TABS[(TABS.indexOf(tab) + step + TABS.length) % TABS.length];
-    setTab(next);
-    document.getElementById(`tab-${next}`)?.focus();
-  });
-
-  /* ---------- the rail ---------- */
+  /* ---------- folding the lines panel ---------- */
 
   function setRail(folded: boolean): void {
     app.dataset['sidebar'] = folded ? 'rail' : 'open';
     for (const button of document.querySelectorAll<HTMLElement>('[data-sidebar-toggle]')) {
-      button.setAttribute('aria-label', folded ? 'Show the sidebar' : 'Fold the sidebar to a rail');
+      button.setAttribute('aria-label', folded ? 'Show the lines panel' : 'Fold the lines panel');
       button.setAttribute('aria-expanded', String(!folded));
     }
     relayout();
@@ -103,13 +102,6 @@ export function initShell(map: MapLibreMap, on: ShellEvents): Shell {
 
   for (const button of document.querySelectorAll<HTMLElement>('[data-sidebar-toggle]')) {
     button.addEventListener('click', () => setRail(app.dataset['sidebar'] !== 'rail'));
-  }
-
-  for (const button of document.querySelectorAll<HTMLElement>('[data-tab-open]')) {
-    button.addEventListener('click', () => {
-      setTab(button.dataset['tabOpen'] as Tab);
-      setRail(false);
-    });
   }
 
   /* ---------- focus mode ---------- */
@@ -139,14 +131,40 @@ export function initShell(map: MapLibreMap, on: ShellEvents): Shell {
   document.getElementById('zoom-out')?.addEventListener('click', () => map.zoomOut());
   document.getElementById('reset-view')?.addEventListener('click', () => on.reset());
 
-  function setDaylight(shaded: boolean): void {
-    app.classList.toggle('no-daylight', !shaded);
-    daylight.setAttribute('aria-pressed', String(shaded));
-    daylight.innerHTML = icon(shaded ? 'moon' : 'sun');
-    daylight.title = shaded ? 'Time-of-day shading on' : 'Time-of-day shading off';
+  /*
+   * Dark mode: the same layout in the design's dark tokens, on a near-black map.
+   * The page sets the theme before its first paint (index.html), from a choice
+   * saved here or else the system's; this button switches it and saves it.
+   */
+  function setDark(dark: boolean, save: boolean): void {
+    document.documentElement.dataset['theme'] = dark ? 'dark' : 'light';
+    themeButton.setAttribute('aria-pressed', String(dark));
+    themeButton.innerHTML = icon(dark ? 'sun' : 'moon');
+    themeButton.title = dark ? 'Light mode' : 'Dark mode';
+    themeButton.setAttribute('aria-label', dark ? 'Light mode' : 'Dark mode');
+    if (save) {
+      try {
+        localStorage.setItem(THEME_KEY, dark ? 'dark' : 'light');
+      } catch {
+        // Storage refused (a private window): the choice lasts this visit.
+      }
+    }
+    setTab(tab);
+    setRail(app.dataset['sidebar'] === 'rail');
+    on.theme(dark);
   }
-  setDaylight(true);
-  daylight.addEventListener('click', () => setDaylight(app.classList.contains('no-daylight')));
+  themeButton.addEventListener('click', () => setDark(document.documentElement.dataset['theme'] !== 'dark', true));
+
+  // Following the system until the viewer chooses.
+  window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', (event) => {
+    let saved: string | null = null;
+    try {
+      saved = localStorage.getItem(THEME_KEY);
+    } catch {
+      // As above.
+    }
+    if (!saved) setDark(event.matches, false);
+  });
 
   /* ---------- the phone's bottom sheet ---------- */
 
@@ -160,11 +178,11 @@ export function initShell(map: MapLibreMap, on: ShellEvents): Shell {
     setSheet(SHEETS[(SHEETS.indexOf(current) + 1) % SHEETS.length]);
   };
 
-  // The handle steps peek, half, full; a drag on it, or on the tab row, moves
+  // The handle steps peek, half, full; a drag on it, or on the Lines header, moves
   // the sheet the way the finger went.
   const handle = document.querySelector('.sheet-handle') as HTMLElement;
-  const tabsRow = document.querySelector('.sb-tabs') as HTMLElement;
-  for (const grip of [handle, tabsRow]) {
+  const linesHead = document.querySelector('.float-head') as HTMLElement | null;
+  for (const grip of [handle, linesHead].filter((el): el is HTMLElement => el !== null)) {
     let startY: number | null = null;
     let moved = false;
     grip.addEventListener('pointerdown', (event) => {
@@ -201,9 +219,17 @@ export function initShell(map: MapLibreMap, on: ShellEvents): Shell {
     }
   });
 
-  phoneQuery.addEventListener('change', relayout);
+  phoneQuery.addEventListener('change', () => {
+    setTab(tab);
+    relayout();
+  });
 
   setTab('lines');
+  const dark = document.documentElement.dataset['theme'] === 'dark';
+  themeButton.innerHTML = icon(dark ? 'sun' : 'moon');
+  themeButton.setAttribute('aria-pressed', String(dark));
+  themeButton.setAttribute('aria-label', dark ? 'Light mode' : 'Dark mode');
+  themeButton.title = dark ? 'Light mode' : 'Dark mode';
   return {
     get tab() {
       return tab;
@@ -217,5 +243,11 @@ export function initShell(map: MapLibreMap, on: ShellEvents): Shell {
       return phoneQuery.matches;
     },
     setSheet,
+    get dark() {
+      return document.documentElement.dataset['theme'] === 'dark';
+    },
+    get floating() {
+      return floating();
+    },
   };
 }
