@@ -110,7 +110,7 @@ PSEUDO_REGIONS = ('java',)
 # of them fall under 3:1 on the land, and the track layer draws those over a
 # darker casing rather than change them.
 # ---------------------------------------------------------------------------
-LAND = '#e8e9eb'                # src/map/basemap.ts, GROUND.land
+LAND = '#e8e9eb'                # no lighter than any ground the app draws on (GROUND.land, the panels)
 MIN_CONTRAST = 3.0              # WCAG 2.1 SC 1.4.11
 
 CATEGORY_HUE = {                       # category -> (OKLCH hue, chroma)
@@ -198,7 +198,7 @@ def oklch_hex(lightness: float, chroma: float, hue: float) -> str:
     return '#' + ''.join(f'{encode(v):02x}' for v in linear(hi))
 
 
-INK = oklch_hex(0.20, 0.008, 50)         # src/styles.css, --ink
+INK = oklch_hex(0.20, 0.008, 50)         # a dark panel, so the palette holds on one too
 
 
 def _linear(hex_: str) -> tuple[float, float, float]:

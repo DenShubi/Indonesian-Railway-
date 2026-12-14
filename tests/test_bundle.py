@@ -123,12 +123,19 @@ def test_oklab_distance_is_zero_for_one_colour_and_one_from_black_to_white():
     assert oklab('#ffffff')[0] == pytest.approx(1.0, abs=1e-4)
 
 
-def test_the_backgrounds_are_the_map_s_land_and_the_panels_ink():
-    """LAND and INK are the colours the app draws, read from where it declares them."""
+def test_every_ground_the_app_draws_on_is_at_least_as_light_as_land():
+    """LAND is the darkest light ground the palette is held to: the app's map land
+    and its light panels are all at least as light, so a colour that holds 3:1 on
+    LAND holds it on each of them. INK is the dark panel colour, kept so the
+    palette holds on a dark ground too."""
+    import re
     basemap = (ROOT / 'src' / 'map' / 'basemap.ts').read_text(encoding='utf-8')
-    assert f"land: '{LAND}'" in basemap
     styles = (ROOT / 'src' / 'styles.css').read_text(encoding='utf-8')
-    assert '--ink: oklch(20% 0.008 50);' in styles
+    land = re.search(r"\bland: '(#[0-9a-f]{6})'", basemap).group(1)
+    grounds = [land] + [re.search(rf'--{name}: (#[0-9a-f]{{6}});', styles).group(1)
+                        for name in ('bg', 'surface', 'raised')]
+    for ground in grounds:
+        assert contrast(ground, '#000000') >= contrast(LAND, '#000000'), ground
     assert INK == oklch_hex(0.20, 0.008, 50)
 
 

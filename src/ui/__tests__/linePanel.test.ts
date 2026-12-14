@@ -221,9 +221,9 @@ describe('a click on the lines panel', () => {
   it("labels a group's button Hide while any of its lines is on, Show once none is", () => {
     const view = new View(NET);
     const open = new Map<string, boolean>();
-    expect(groupButton(renderLinePanel(NET, view, open), 'Freight')).toEqual(['Hide', 'Hide every Freight line']);
+    expect(groupButton(renderLinePanel(NET, view, open), 'Freight')).toEqual(['Hide all', 'Hide every Freight line']);
     applyPanelClick(NET, view, open, { action: 'group', family: 'Freight' });
-    expect(groupButton(renderLinePanel(NET, view, open), 'Freight')).toEqual(['Show', 'Show every Freight line']);
+    expect(groupButton(renderLinePanel(NET, view, open), 'Freight')).toEqual(['Show all', 'Show every Freight line']);
   });
 
   it('switches one line', () => {
@@ -281,7 +281,7 @@ describe('a click on the lines panel', () => {
     click({ action: 'group', family: 'Freight' });
     click({ action: 'fakultatif' });
     expect(freight.filter((id) => view.visible.has(id))).toEqual([]);
-    expect(groupButton(renderLinePanel(NET, view, open), 'Freight')[0]).toBe('Show');
+    expect(groupButton(renderLinePanel(NET, view, open), 'Freight')[0]).toBe('Show all');
     // Shown again, Ketandan with it; hidden with the toggle on, it stays hidden
     // when the toggle goes off and on.
     click({ action: 'group', family: 'Freight' });

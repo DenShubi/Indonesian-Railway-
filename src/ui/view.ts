@@ -9,6 +9,7 @@
  */
 import type { Map as MapLibreMap } from 'maplibre-gl';
 import type { BundleTrip, Network, RegionId, RouteId, StopCode } from '../data/bundle';
+import type { StationRank } from '../map/stationLayer';
 import { addTrackLayers, setVisibleRoutes } from '../map/trackLayer';
 import {
   activeTrains,
@@ -137,8 +138,8 @@ export class View {
   }
 
   /** A station's departures board at time of day `t`: the drawn runs only. */
-  board(code: StopCode, t: number): string {
-    return renderStationPanel(this.net, code, t, (trip) => this.shows(trip));
+  board(code: StopCode, t: number, rank?: StationRank): string {
+    return renderStationPanel(this.net, code, t, (trip) => this.shows(trip), rank);
   }
 
   /** Add the track layers to the map, drawn for this view. */

@@ -145,9 +145,9 @@ describe('the FAKULTATIF toggle', () => {
     expect(view.trains(900).map((s) => s.trip.n)).toEqual(['F']);
     expect(view.board('B', 0)).not.toContain('data-trip="2"');
     expect(view.board('B', 0)).toContain('data-trip="F"');
-    expect(view.board('B', 0)).toContain('1 scheduled calls per day');
+    expect(view.board('B', 0)).toContain('1 stop a day');
     view.toggleRoute('F');
-    expect(view.board('B', 0)).toContain('no scheduled calls');
+    expect(view.board('B', 0)).toContain('No scheduled calls');
   });
 
   it('does not switch back on a FAKULTATIF-only route the viewer hid', () => {

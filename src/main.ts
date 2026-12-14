@@ -8,13 +8,15 @@
 import 'maplibre-gl/dist/maplibre-gl.css';
 import './styles.css';
 
-import type { Map as MapLibreMap, PointLike } from 'maplibre-gl';
+import { Marker, type Map as MapLibreMap, type PointLike } from 'maplibre-gl';
 import {
   assembleShape,
   buildNetwork,
   loadBundle,
   regionBounds,
+  type Bbox,
   type Network,
+  type RegionId,
   type StopCode,
 } from './data/bundle';
 import { ServiceClock } from './sim/clock';
@@ -23,15 +25,20 @@ import { createMap, flattenBasemap, tuneBuildings } from './map/basemap';
 import { daylightTint } from './map/daylight';
 import {
   addStationLayers,
+  corridorsOf,
   enableStationHover,
   setVisibleStationRegions,
+  stationRank,
   STATION_CIRCLE_LAYER,
 } from './map/stationLayer';
 import { TrainLayer } from './map/trainLayer';
-import { initCab } from './ui/cab';
+import { esc } from './ui/html';
 import { initHud } from './ui/hud';
+import { icon } from './ui/icons';
 import { initLinePanel } from './ui/linePanel';
-import { renderNotRunning, renderTrainPanel } from './ui/trainPanel';
+import { initShell } from './ui/shell';
+import { renderNoStation } from './ui/stationPanel';
+import { renderNoTrain, renderNotRunning, renderTrainPanel } from './ui/trainPanel';
 import { initTooltip } from './ui/tooltip';
 import { View } from './ui/view';
 
@@ -42,25 +49,93 @@ const BASE_URL = import.meta.env.BASE_URL.endsWith('/')
   : `${import.meta.env.BASE_URL}/`;
 const BUNDLE_URL = `${BASE_URL}data/bundle.json`;
 
-type Selection = { kind: 'train'; tripId: string } | { kind: 'station'; code: StopCode } | null;
+/** Java, for the first frame of the map while the timetable is still loading. */
+const JAVA: Bbox = { west: 105.2, south: -8.8, east: 114.6, north: -5.9 };
 
 /** Degrees of bearing per second while the camera circles a followed train. */
 const ORBIT_RATE = 1.5;
 
+/** The bearing the map opens at. */
+const BEARING = -18;
+
+/* ---------- loading ---------- */
+
+const loadingEl = document.getElementById('loading') as HTMLElement;
+
+/** Move the loading card's bar to `fraction` (0-1) and name the step. */
+function loadingStep(step: string, fraction: number): void {
+  const pct = Math.round(Math.min(1, Math.max(0, fraction)) * 100);
+  loadingEl.style.setProperty('--progress', `${pct}%`);
+  (loadingEl.querySelector('.loading-step') as HTMLElement).textContent = step;
+  (loadingEl.querySelector('.loading-pct') as HTMLElement).textContent = `${pct}%`;
+}
+
+function loadingFailed(message: string): void {
+  loadingEl.classList.add('is-error');
+  (loadingEl.querySelector('.loading-title') as HTMLElement).textContent = 'Could not load the timetable';
+  (loadingEl.querySelector('.loading-meta') as HTMLElement).textContent = message;
+  (loadingEl.querySelector('.loading-bar') as HTMLElement).hidden = true;
+  (loadingEl.querySelector('.loading-row') as HTMLElement).hidden = true;
+}
+
+/** The download's share of the bar; building and drawing take the rest. */
+const DOWNLOAD_SHARE = 0.8;
+
 async function boot(): Promise<void> {
-  const loadingEl = document.getElementById('loading') as HTMLElement;
-  const detailEl = document.getElementById('detail') as HTMLElement;
+  const app = document.getElementById('app') as HTMLElement;
+  const trainPane = document.getElementById('panel-train') as HTMLElement;
+  const stationPane = document.getElementById('panel-station') as HTMLElement;
+  const followPill = document.getElementById('follow-pill') as HTMLElement;
   const nightfallEl = document.getElementById('nightfall') as HTMLElement;
+  const linesEl = document.getElementById('lines') as HTMLElement;
   const stillness = window.matchMedia('(prefers-reduced-motion: reduce)');
+
+  linesEl.innerHTML = `<div class="skeleton" aria-hidden="true">${'<span></span>'.repeat(9)}</div>`;
+  trainPane.innerHTML = renderNoTrain();
+  stationPane.innerHTML = renderNoStation();
+
+  // The map starts drawing while the timetable downloads, so the card sits over
+  // the island rather than a blank pane.
+  const map = createMap(document.getElementById('map') as HTMLElement, JAVA);
+  const mapLoaded = new Promise<void>((resolve) => map.once('load', () => resolve()));
+  map.on('error', (event) => {
+    console.error('[map]', event.error?.message ?? event);
+  });
+
+  let follow = false;
+  /** True once the camera has arrived at a followed train and may start to circle. */
+  let orbiting = false;
+  let fitRegion: (duration: number, bearing?: number) => void = () => {};
+  const shell = initShell(map, {
+    reset() {
+      follow = false;
+      orbiting = false;
+      fitRegion(stillness.matches ? 0 : 700, 0);
+    },
+    resized() {},
+  });
 
   let net: Network;
   try {
-    net = buildNetwork(await loadBundle(BUNDLE_URL));
+    // A compressed response does not say how big the timetable is unpacked;
+    // the bar then eases towards the download's share instead.
+    net = buildNetwork(
+      await loadBundle(BUNDLE_URL, (received, total) => {
+        const fraction = total ? received / total : 1 - Math.exp(-received / 1_500_000);
+        loadingStep(`Downloading the timetable… ${(received / 1e6).toFixed(1)} MB`, fraction * DOWNLOAD_SHARE);
+      }),
+    );
   } catch (error) {
-    loadingEl.textContent = `Could not load the timetable: ${(error as Error).message}`;
-    loadingEl.classList.add('is-error');
+    loadingFailed((error as Error).message);
     return;
   }
+
+  loadingStep('Building routes…', 0.88);
+  (loadingEl.querySelector('.loading-meta') as HTMLElement).textContent =
+    `GAPEKA 2026 · ${net.bundle.trips.length.toLocaleString('en')} train runs · ` +
+    `${Object.keys(net.bundle.stops).length.toLocaleString('en')} stations`;
+  // Let the card paint the step before the corridors are worked out.
+  await new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)));
 
   const clock = new ServiceClock();
   // All Java, with FAKULTATIF runs off: the island is the real view now that it
@@ -69,11 +144,10 @@ async function boot(): Promise<void> {
   const colors = Object.fromEntries(
     Object.entries(net.bundle.routes).map(([id, route]) => [id, route.color]),
   );
+  const corridors = corridorsOf(net.bundle);
 
-  let selection: Selection = null;
-  let follow = false;
-  /** True once the camera has arrived at a followed train and may start to circle. */
-  let orbiting = false;
+  let selectedTrain: string | null = null;
+  let selectedStation: StopCode | null = null;
   let states: TrainState[] = [];
   let layersReady = false;
 
@@ -87,131 +161,188 @@ async function boot(): Promise<void> {
    * of a very wide fit fall outside the screen - flatten the view when showing
    * the whole island, and tilt back in for a single network.
    */
-  function fitRegion(duration: number): void {
+  fitRegion = (duration: number, bearing?: number) => {
     const b = bounds();
-    const narrow = map.getCanvas().clientWidth < 760;
+    const folded = app.dataset['sidebar'] === 'rail' && !shell.phone;
     map.fitBounds([[b.west, b.south], [b.east, b.north]], {
-      // Keep the fit clear of the header and the side panels, which float over
-      // the map rather than sitting beside it.
-      padding: narrow
-        ? { top: 150, bottom: 220, left: 30, right: 30 }
-        : { top: 130, bottom: 50, left: 240, right: 60 },
+      // Clear of whatever floats over the map: on a phone the top bar and the
+      // sheet; folded, the time bar along the foot.
+      padding: shell.phone
+        ? { top: 110, bottom: 160, left: 24, right: 24 }
+        : { top: 60, bottom: folded ? 100 : 60, left: 50, right: 70 },
       duration,
       pitch: view.region ? 55 : 15,
+      ...(bearing === undefined ? {} : { bearing }),
     });
-  }
+  };
 
-  const map = createMap(document.getElementById('map') as HTMLElement, bounds());
   const trainLayer = new TrainLayer(colors);
-  initCab(map);
-  const hud = initHud(clock);
   const tooltip = initTooltip(net);
 
   const stationRegions = () => new Set(view.region ? [view.region] : []);
 
+  function setRegion(id: RegionId | null): void {
+    if (id === view.region) return;
+    view.setRegion(id);
+    panel.refresh();
+    if (layersReady) {
+      view.drawTrack(map);
+      setVisibleStationRegions(map, stationRegions());
+    }
+    clearSelection();
+    hud.setRegion(net.regions.find((r) => r.id === view.region) ?? null);
+    fitRegion(stillness.matches ? 0 : 900);
+  }
+
+  const hud = initHud(clock, net.regions, setRegion);
   const panel = initLinePanel(net, view, {
-    region(id) {
-      view.setRegion(id);
-      panel.refresh();
-      if (layersReady) {
-        view.drawTrack(map);
-        setVisibleStationRegions(map, stationRegions());
-      }
-      clearSelection();
-      hud.setRegion(net.regions.find((r) => r.id === view.region) ?? null);
-      fitRegion(900);
-    },
+    region: setRegion,
     lines: viewChanged,
     fakultatif: viewChanged,
   });
   hud.setRegion(net.regions.find((r) => r.id === view.region) ?? null);
 
-  map.on('load', () => {
-    flattenBasemap(map);
-    tuneBuildings(map);
-    view.addTrack(map);
-    addStationLayers(map, net);
-    map.addLayer(trainLayer);
-    enableStationHover(map);
-    setVisibleStationRegions(map, stationRegions());
-    layersReady = true;
-    loadingEl.remove();
-    // Fit again now the container has its real size: the constructor fit can land
-    // while the pane is still being laid out.
-    fitRegion(0);
-  });
-
-  map.on('error', (event) => {
-    console.error('[map]', event.error?.message ?? event);
-  });
+  loadingStep('Drawing the map…', 0.95);
+  await mapLoaded;
+  flattenBasemap(map);
+  tuneBuildings(map);
+  view.addTrack(map);
+  addStationLayers(map, net, corridors);
+  map.addLayer(trainLayer);
+  enableStationHover(map);
+  setVisibleStationRegions(map, stationRegions());
+  layersReady = true;
+  loadingStep('Ready', 1);
+  loadingEl.remove();
+  app.classList.remove('is-loading');
+  fitRegion(0, BEARING);
 
   /* ---------- selection ---------- */
 
-  const selectedState = (): TrainState | null => {
-    if (selection?.kind !== 'train') return null;
-    const tripId = selection.tripId;
-    return states.find((state) => state.trip.n === tripId) ?? null;
-  };
+  const selectedState = (): TrainState | null =>
+    selectedTrain === null ? null : (states.find((state) => state.trip.n === selectedTrain) ?? null);
 
-  let detailSignature = '';
+  let trainSignature = '';
+  let stationSignature = '';
 
-  function renderDetail(force = false): void {
-    if (!selection) {
-      if (detailSignature !== '') {
-        detailEl.classList.add('hidden');
-        detailEl.innerHTML = '';
-        detailSignature = '';
+  function renderTrain(force = false): void {
+    if (selectedTrain === null) {
+      if (trainSignature !== 'none' || force) {
+        trainPane.innerHTML = renderNoTrain();
+        trainSignature = 'none';
       }
       return;
     }
-
-    if (selection.kind === 'train') {
-      const tripId = selection.tripId;
-      const state = selectedState();
-      if (!state) {
-        // The train has finished its run, or not yet begun it. One whose line or
-        // FAKULTATIF runs were switched off is let go in viewChanged().
-        const trip = net.bundle.trips.find((candidate) => candidate.n === tripId);
-        const signature = `gone:${tripId}`;
-        if (signature !== detailSignature || force) {
-          detailEl.classList.remove('hidden');
-          detailEl.innerHTML = renderNotRunning(trip?.n ?? '');
-          detailSignature = signature;
-        }
-        return;
+    const state = selectedState();
+    if (!state) {
+      // The train has finished its run, or not yet begun it. One whose line or
+      // FAKULTATIF runs were switched off is let go in viewChanged().
+      const signature = `gone:${selectedTrain}`;
+      if (signature !== trainSignature || force) {
+        trainPane.innerHTML = renderNotRunning(selectedTrain);
+        trainSignature = signature;
       }
-      const signature = [
-        'train',
-        state.trip.n,
-        state.nextIndex,
-        state.dwelling,
-        follow,
-        Math.round(state.distance * 2),
-      ].join(':');
-      if (signature === detailSignature && !force) return;
-      detailEl.classList.remove('hidden');
-      detailEl.innerHTML = renderTrainPanel(net, state, clock.time, follow);
-      detailSignature = signature;
       return;
     }
+    const signature = [
+      state.trip.n,
+      state.nextIndex,
+      state.dwelling,
+      follow,
+      Math.round(state.distance * 2),
+      Math.floor(clock.time / 30),
+    ].join(':');
+    if (signature === trainSignature && !force) return;
+    const scroller = trainPane.querySelector('.pane-scroll');
+    const top = scroller?.scrollTop ?? null;
+    trainPane.innerHTML = renderTrainPanel(net, state, clock.time, follow);
+    const fresh = trainPane.querySelector('.pane-scroll');
+    if (fresh && top !== null && trainSignature.startsWith(`${state.trip.n}:`)) fresh.scrollTop = top;
+    trainSignature = signature;
+  }
 
-    const signature = `station:${selection.code}:${Math.floor(clock.time / 30)}`;
-    if (signature === detailSignature && !force) return;
-    detailEl.classList.remove('hidden');
-    detailEl.innerHTML = view.board(selection.code, clock.time);
-    detailSignature = signature;
+  function renderStation(force = false): void {
+    if (selectedStation === null) {
+      if (stationSignature !== 'none' || force) {
+        stationPane.innerHTML = renderNoStation();
+        stationSignature = 'none';
+      }
+      return;
+    }
+    const signature = `${selectedStation}:${Math.floor(clock.time / 30)}`;
+    if (signature === stationSignature && !force) return;
+    stationPane.innerHTML = view.board(selectedStation, clock.time, stationRank(selectedStation, corridors));
+    stationSignature = signature;
+  }
+
+  /** The pill over the map while a train is followed. */
+  function renderFollowPill(): void {
+    const state = selectedState();
+    if (!follow || !state) {
+      followPill.hidden = true;
+      return;
+    }
+    const name = net.bundle.routes[state.trip.r].name;
+    followPill.innerHTML =
+      `${icon('locate')}<span>Following ${esc(name)} <span class="muted">${stillness.matches ? 'camera locked' : 'slow orbit'}</span></span>` +
+      `<button class="link-btn" type="button" data-action="unfollow">Stop <kbd>Esc</kbd></button>`;
+    followPill.hidden = false;
+  }
+
+  /** The flag over a selected station. */
+  const flag = document.createElement('div');
+  flag.className = 'station-flag';
+  const flagMarker = new Marker({ element: flag, anchor: 'bottom', offset: [0, -10] });
+
+  function placeFlag(): void {
+    if (selectedStation === null) {
+      flagMarker.remove();
+      return;
+    }
+    const stop = net.bundle.stops[selectedStation];
+    const at = net.stationPositions.get(selectedStation)?.points[0] ?? [stop.x, stop.y];
+    flag.textContent = `${stop.e ? '≈ ' : ''}${stop.n}`;
+    flagMarker.setLngLat(at as [number, number]).addTo(map);
+  }
+
+  function setFollow(on: boolean): void {
+    follow = on;
+    // The camera is handed over in two stages: a long ease onto the train, then
+    // the frame loop takes it. Circling before it has arrived fights the ease.
+    orbiting = false;
+    const state = selectedState();
+    if (follow && state) {
+      map.easeTo({
+        center: [state.lon, state.lat],
+        zoom: Math.max(map.getZoom(), 13.2),
+        pitch: 62,
+        duration: stillness.matches ? 0 : 1800,
+        essential: true,
+      });
+      map.once('moveend', () => {
+        if (follow) orbiting = true;
+      });
+    }
+    renderTrain(true);
+    renderFollowPill();
   }
 
   function selectTrain(tripId: string): void {
-    selection = { kind: 'train', tripId };
-    renderDetail(true);
+    if (selectedTrain !== tripId) {
+      follow = false;
+      orbiting = false;
+    }
+    selectedTrain = tripId;
+    renderTrain(true);
+    renderFollowPill();
+    shell.setTab('train', true);
   }
 
   function selectStation(code: StopCode): void {
-    selection = { kind: 'station', code };
-    follow = false;
-    orbiting = false;
-    renderDetail(true);
+    selectedStation = code;
+    renderStation(true);
+    placeFlag();
+    shell.setTab('station', true);
   }
 
   /**
@@ -221,53 +352,59 @@ async function boot(): Promise<void> {
    */
   function viewChanged(): void {
     if (layersReady) view.drawTrack(map);
-    if (selection?.kind === 'train') {
-      const tripId = selection.tripId;
+    if (selectedTrain !== null) {
+      const tripId = selectedTrain;
       const trip = net.bundle.trips.find((candidate) => candidate.n === tripId);
-      if (trip && !view.shows(trip)) clearSelection();
+      if (trip && !view.shows(trip)) clearTrain();
     }
-    renderDetail(true);
+    renderTrain(true);
+    renderStation(true);
+  }
+
+  function clearTrain(): void {
+    selectedTrain = null;
+    follow = false;
+    orbiting = false;
+    renderTrain(true);
+    renderFollowPill();
+  }
+
+  function clearStation(): void {
+    selectedStation = null;
+    renderStation(true);
+    placeFlag();
   }
 
   function clearSelection(): void {
-    selection = null;
-    follow = false;
-    orbiting = false;
-    renderDetail(true);
+    clearTrain();
+    clearStation();
+    shell.setTab('lines');
   }
 
-  detailEl.addEventListener('click', (event) => {
+  trainPane.addEventListener('click', (event) => {
+    const target = (event.target as HTMLElement).closest('[data-action]') as HTMLElement | null;
+    const action = target?.dataset['action'];
+    if (action === 'close') {
+      clearTrain();
+      shell.setTab(selectedStation === null ? 'lines' : 'station');
+    } else if (action === 'follow') {
+      setFollow(!follow);
+    }
+  });
+
+  followPill.addEventListener('click', (event) => {
+    if ((event.target as HTMLElement).closest('[data-action="unfollow"]')) setFollow(false);
+  });
+
+  stationPane.addEventListener('click', (event) => {
     const target = (event.target as HTMLElement).closest('[data-action]') as HTMLElement | null;
     if (!target) return;
     const action = target.dataset['action'];
-
     if (action === 'close') {
-      clearSelection();
+      clearStation();
+      shell.setTab(selectedTrain === null ? 'lines' : 'train');
       return;
     }
-
-    if (action === 'follow') {
-      follow = !follow;
-      // The camera is handed over in two stages: a long ease onto the train, then
-      // the frame loop takes it. Circling before it has arrived fights the ease.
-      orbiting = false;
-      const state = selectedState();
-      if (follow && state) {
-        map.easeTo({
-          center: [state.lon, state.lat],
-          zoom: Math.max(map.getZoom(), 13.2),
-          pitch: 62,
-          duration: stillness.matches ? 0 : 1800,
-          essential: true,
-        });
-        map.once('moveend', () => {
-          if (follow) orbiting = true;
-        });
-      }
-      renderDetail(true);
-      return;
-    }
-
     if (action === 'select-train') {
       const tripId = target.dataset['trip'];
       if (!tripId) return;
@@ -275,7 +412,7 @@ async function boot(): Promise<void> {
       // The board lists drawn runs only; never select one that is not drawn.
       if (!trip || !view.shows(trip)) return;
       const state = trainAt(trip, assembleShape(net.bundle, trip), clock.time);
-      if (state) map.easeTo({ center: [state.lon, state.lat], zoom: 12.5, duration: 900 });
+      if (state) map.easeTo({ center: [state.lon, state.lat], zoom: 12.5, duration: stillness.matches ? 0 : 900 });
       selectTrain(tripId);
     }
   });
@@ -320,18 +457,30 @@ async function boot(): Promise<void> {
     map.on(event, () => tooltip.hide());
   }
 
+  // A drag or a zoom by hand ends following: the viewer has taken the camera.
+  map.on('dragstart', () => {
+    if (follow) setFollow(false);
+  });
+
   document.addEventListener('keydown', (event) => {
+    const typing = event.target instanceof Element && event.target.matches('input, button, select, textarea');
     if (event.key === 'Escape') {
-      clearSelection();
+      // One step back at a time: following, then focus mode, then the selection.
+      if (follow) setFollow(false);
+      else if (shell.focus) shell.setFocus(false);
+      else clearSelection();
       return;
     }
-    if (event.code === 'Space' && !(event.target as HTMLElement).matches('input, button')) {
+    if (event.code === 'Space' && !typing) {
       event.preventDefault();
       clock.toggle();
     }
   });
 
   /* ---------- frame loop ---------- */
+
+  let lastFrameTime = 0;
+  let lastTint = '';
 
   function frame(frameTime: number): void {
     // Seconds of wall clock since the last frame, for anything that moves at a
@@ -340,10 +489,11 @@ async function boot(): Promise<void> {
     lastFrameTime = frameTime;
 
     clock.advance(frameTime);
-    states = view.trains(clock.time);
+    // Under reduced motion the trains step once a second rather than glide.
+    states = view.trains(stillness.matches ? Math.floor(clock.time) : clock.time);
 
     if (layersReady) {
-      trainLayer.setTrains(states, selection?.kind === 'train' ? selection.tripId : null);
+      trainLayer.setTrains(states, selectedTrain);
       map.triggerRepaint();
     }
 
@@ -369,12 +519,11 @@ async function boot(): Promise<void> {
     // Only worth computing when the map is empty and the viewer needs telling why.
     const next = states.length === 0 ? view.nextDeparture(clock.time) : null;
     hud.sync(states.length, next?.at ?? null);
-    renderDetail();
+    renderTrain();
+    renderStation();
+    if (follow && followPill.hidden) renderFollowPill();
     requestAnimationFrame(frame);
   }
-
-  let lastFrameTime = 0;
-  let lastTint = '';
 
   requestAnimationFrame(frame);
   exposeDebug(map, net, clock, trainLayer, view);

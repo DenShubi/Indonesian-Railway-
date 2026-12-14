@@ -2,71 +2,146 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>Indonesian Railway Visualizer — Every Train on Java</title>
   <meta name="description" content="A 3D map of every train on Java, animated from the published GAPEKA 2026 timetables." />
-  <meta name="theme-color" content="#b52323" />
+  <meta name="theme-color" content="#ffffff" />
   <link rel="preconnect" href="https://tiles.openfreemap.org" crossorigin />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Rubik:wght@300;400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;500&family=JetBrains+Mono:wght@400;500&display=swap" />
 </head>
 <body>
-  <!-- The shell is the front of a train: the destination board across the top with
-       the line name centred on it, the windscreen in the middle, and the apron below
-       carrying the controls between two headlights. -->
-  <div id="cab">
-    <header id="board">
-      <p class="hud-note">*scheduled positions, not live GPS</p>
+  <!-- One docked sidebar holds the clock, the time controls and the Lines, Train
+       and Station tabs; the map takes the rest of the width. The sidebar folds to a
+       rail, and focus mode hides it altogether. On a phone the same tabs sit in a
+       bottom sheet and the time bar is pinned under it. -->
+  <div id="app" class="app is-loading" data-sidebar="open">
+    <aside id="sidebar" class="sidebar" aria-label="Timetable">
+      <nav class="rail" aria-label="Panels">
+        <span class="mark" data-icon="train" aria-hidden="true"></span>
+        <button class="rail-btn" type="button" data-tab-open="lines" aria-label="Lines" data-icon="layers"></button>
+        <button class="rail-btn" type="button" data-tab-open="train" aria-label="Train" data-icon="train"></button>
+        <button class="rail-btn" type="button" data-tab-open="station" aria-label="Station" data-icon="mapPin"></button>
+        <button class="rail-btn" type="button" data-sidebar-toggle aria-label="Show the sidebar" data-icon="panelLeft"></button>
+      </nav>
 
-      <!-- Destination board: the line name sits centre-top, the way a headboard
-           carries the name of the service. -->
-      <div class="board-plate">
-        <span class="hud-title">Every Train on Java</span>
+      <div class="sb-main">
+        <header class="sb-brand">
+          <div class="sb-title-row">
+            <span class="mark" data-icon="train" aria-hidden="true"></span>
+            <h1 class="sb-title"><span class="hud-title">Every Train on Java</span></h1>
+            <label class="select">
+              <span class="sr-only">View</span>
+              <select class="region-select" aria-label="View"></select>
+              <span class="select-caret" data-icon="chevronDown" aria-hidden="true"></span>
+            </label>
+          </div>
+          <div class="sb-clock-row">
+            <span class="sb-clock js-clock">--:--:--</span>
+            <span class="sb-zone">WIB</span>
+            <span class="sb-count js-count">Loading&hellip;</span>
+          </div>
+          <p class="sb-note"><span data-icon="info" aria-hidden="true"></span>Scheduled positions from GAPEKA 2026, not live GPS</p>
+        </header>
+
+        <section id="timebar" class="timebar" aria-label="Time of day">
+          <div class="tb-row">
+            <button id="play" class="icon-btn" type="button" aria-label="Pause"></button>
+            <div class="segmented speeds" id="speeds" role="group" aria-label="Playback speed"></div>
+            <span class="tb-clock js-clock">--:--:--</span>
+            <button id="now" class="btn" type="button">Now</button>
+          </div>
+          <div class="tb-scrub">
+            <input id="scrub" class="scrub" type="range" min="0" max="86400" step="30" value="0"
+                   aria-label="Time of day" />
+            <div class="tb-hours" aria-hidden="true"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div>
+          </div>
+        </section>
+
+        <div class="sheet-handle" aria-hidden="true"><span></span></div>
+
+        <div class="sb-tabs" role="tablist" aria-label="Panels">
+          <button class="tab" type="button" role="tab" id="tab-lines" data-tab="lines" aria-controls="panel-lines">Lines</button>
+          <button class="tab" type="button" role="tab" id="tab-train" data-tab="train" aria-controls="panel-train">Train</button>
+          <button class="tab" type="button" role="tab" id="tab-station" data-tab="station" aria-controls="panel-station">Station</button>
+          <span class="sb-tabs-end"></span>
+          <button class="icon-btn icon-btn-quiet" type="button" data-sidebar-toggle aria-label="Fold the sidebar to a rail" data-icon="panelLeft"></button>
+        </div>
+
+        <div class="sb-body">
+          <div id="panel-lines" class="tabpanel" role="tabpanel" aria-labelledby="tab-lines">
+            <div id="lines" class="lines"></div>
+          </div>
+          <div id="panel-train" class="tabpanel" role="tabpanel" aria-labelledby="tab-train" hidden></div>
+          <div id="panel-station" class="tabpanel" role="tabpanel" aria-labelledby="tab-station" hidden></div>
+        </div>
       </div>
+    </aside>
 
-      <div class="board-clock">
-        <span id="clock">--:--:--</span>
-        <span id="train-count" class="hud-count">0 trains</span>
-      </div>
-    </header>
-
-    <main id="screen">
-      <div id="map"></div>
+    <main id="screen" class="screen">
+      <div id="map" class="map"></div>
 
       <!-- Time of day over the map: deep blue through the night, a little warmth at
            dawn and dusk, nothing at all in the middle of the day. -->
       <div id="nightfall" class="nightfall" aria-hidden="true"></div>
 
-      <aside id="lines" class="panel" aria-label="Lines"></aside>
-      <section id="detail" class="panel hidden" aria-label="Details"></section>
-      <div id="tooltip" class="tooltip" hidden aria-hidden="true"></div>
-      <div id="loading" class="loading">Loading timetable&hellip;</div>
-
-      <button id="cab-restore" class="cab-restore" type="button" hidden
-              aria-label="Show the cab again">&#x2715;</button>
-    </main>
-
-    <div id="apron">
-      <button id="lamp-lines" class="lamp" type="button" aria-pressed="true">
-        <span class="lamp-glass"></span>
-        <span class="lamp-label">Lines</span>
-      </button>
-
-      <div class="desk">
-        <div class="desk-row">
-          <button id="play" class="btn" type="button" aria-label="Pause">Pause</button>
-          <div class="speeds" id="speeds" role="group" aria-label="Playback speed"></div>
-          <button id="now" class="btn" type="button">Now</button>
-        </div>
-        <input id="scrub" class="scrub" type="range" min="0" max="86400" step="30" value="0"
-               aria-label="Time of day" />
+      <!-- The phone's top bar, in place of the sidebar's header. -->
+      <div class="topbar">
+        <span class="mark" data-icon="train" aria-hidden="true"></span>
+        <label class="select select-bare">
+          <span class="sr-only">View</span>
+          <select class="region-select" aria-label="View"></select>
+          <span class="select-caret" data-icon="chevronDown" aria-hidden="true"></span>
+        </label>
+        <span class="topbar-count js-count-short"></span>
+        <button class="icon-btn icon-btn-quiet" type="button" data-sheet-cycle aria-label="Open the lines" data-icon="menu"></button>
       </div>
 
-      <button id="lamp-full" class="lamp" type="button" aria-pressed="false">
-        <span class="lamp-glass"></span>
-        <span class="lamp-label">Map</span>
-      </button>
-    </div>
+      <!-- The clock and the caveat, while the sidebar is folded or hidden. The
+           caveat is on screen in every state. -->
+      <div class="status-pill">
+        <span class="status-clock js-clock">--:--:--</span>
+        <span class="status-count js-count"></span>
+        <span class="status-note">Scheduled positions, not live GPS</span>
+      </div>
+
+      <div id="follow-pill" class="float-pill follow-pill" hidden></div>
+
+      <div class="map-controls" aria-label="Map controls">
+        <div class="ctl-group">
+          <button class="ctl" type="button" id="zoom-in" aria-label="Zoom in" data-icon="plus"></button>
+          <button class="ctl" type="button" id="zoom-out" aria-label="Zoom out" data-icon="minus"></button>
+        </div>
+        <div class="ctl-group">
+          <button class="ctl" type="button" id="reset-view" aria-label="Reset the view" data-icon="rotate"></button>
+          <button class="ctl" type="button" id="daylight" aria-pressed="true" aria-label="Time-of-day shading"></button>
+          <button class="ctl" type="button" id="focus" aria-label="Focus mode (F)" data-icon="maximize"></button>
+        </div>
+      </div>
+
+      <div id="focus-pill" class="float-pill focus-pill" hidden>
+        <strong>Focus mode</strong>
+        <span class="muted">F or Esc to exit</span>
+        <button class="btn btn-small" type="button" id="focus-exit">Exit</button>
+      </div>
+
+      <p class="attribution">
+        <a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a>
+        <a href="https://www.openmaptiles.org/" target="_blank" rel="noopener">&copy; OpenMapTiles</a>
+        <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">&copy; OpenStreetMap contributors</a>
+        &middot; Timetable: GAPEKA 2026
+      </p>
+
+      <div id="tooltip" class="tooltip" hidden aria-hidden="true"></div>
+
+      <div id="loading" class="loading-card" role="status" aria-live="polite">
+        <h2 class="loading-title">Loading the 2026 timetable</h2>
+        <p class="loading-meta">GAPEKA 2026, valid from 1 December 2026</p>
+        <div class="loading-bar"><span></span></div>
+        <div class="loading-row"><span class="loading-step">Downloading the timetable&hellip;</span><span class="loading-pct">0%</span></div>
+        <p class="loading-foot">Train positions are worked out from the timetable, not live GPS.</p>
+      </div>
+    </main>
   </div>
 
   <script type="module" src="/src/main.ts"></script>

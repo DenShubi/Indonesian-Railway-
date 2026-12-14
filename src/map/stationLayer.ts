@@ -182,8 +182,8 @@ export function stationFilter(regions: Set<RegionId>, labels: boolean): unknown[
   return labels ? ['all', shown, ['==', ['get', 'label'], true]] : shown;
 }
 
-export function addStationLayers(map: MapLibreMap, net: Network): void {
-  map.addSource(STATION_SOURCE, { type: 'geojson', data: stationFeatures(net, corridorsOf(net.bundle)) });
+export function addStationLayers(map: MapLibreMap, net: Network, corridors: Corridors = corridorsOf(net.bundle)): void {
+  map.addSource(STATION_SOURCE, { type: 'geojson', data: stationFeatures(net, corridors) });
 
   map.addLayer({
     id: STATION_CIRCLE_LAYER,

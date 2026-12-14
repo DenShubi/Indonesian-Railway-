@@ -3,7 +3,7 @@
  * No access token, no registration, no usage cap - attribution is carried by the
  * style itself (OpenStreetMap contributors, ODbL).
  */
-import { Map as MapLibreMap, NavigationControl, ScaleControl, setWorkerUrl } from 'maplibre-gl';
+import { Map as MapLibreMap, setWorkerUrl } from 'maplibre-gl';
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import type { Bbox } from '../data/bundle';
 
@@ -32,32 +32,33 @@ export function createMap(container: HTMLElement, bbox: Bbox): MapLibreMap {
     maxPitch: 80,
     canvasContextAttributes: { antialias: true, powerPreference: 'high-performance' },
     hash: false,
-    attributionControl: { compact: true },
+    // The page carries the attribution itself, in the map's corner: OpenFreeMap,
+    // OpenMapTiles and OpenStreetMap contributors, as the style asks.
+    attributionControl: false,
   });
-
-  map.addControl(new NavigationControl({ visualizePitch: true }), 'bottom-right');
-  map.addControl(new ScaleControl({ unit: 'metric' }), 'bottom-left');
 
   return map;
 }
 
 /**
- * The ground: a near-monochrome base, the way Mini Tokyo 3D desaturates its map so
- * the only saturated colour on screen belongs to the railway.
+ * The ground: a "paper timetable" base, warm off-white land on a grey-blue sea,
+ * near-monochrome the way Mini Tokyo 3D desaturates its map so the only
+ * saturated colour on screen belongs to the railway. Land and water are the
+ * design's Map land and Map water tokens.
  */
 export const GROUND = {
-  land: '#e8e9eb',
-  landAlt: '#e3e4e7',
-  water: '#c4d1db',
-  green: '#dde2da',
-  sand: '#e8e3d8',
-  ice: '#eef1f4',
-  building: '#dcdcdf',
-  roadFill: '#fafafa',
-  roadCasing: '#dddee2',
-  rail: '#cfd0d4',
-  boundary: '#c6c7cb',
-  label: '#4f545b',
+  land: '#f4f3ef',
+  landAlt: '#efeee9',
+  water: '#d7dee6',
+  green: '#e9ebe3',
+  sand: '#efebe1',
+  ice: '#f6f7f8',
+  building: '#e4e3de',
+  roadFill: '#ffffff',
+  roadCasing: '#e2e1dc',
+  rail: '#d6d6d2',
+  boundary: '#cfcfca',
+  label: '#626a74',
   halo: '#ffffff',
 } as const;
 

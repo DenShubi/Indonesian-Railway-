@@ -51,10 +51,10 @@ bundle is 2.55 MB raw and about 0.55 MB gzipped, as GitHub Pages serves it.
 
 ## What you see
 
-- **All Java** is the default view, headed *Every Train on Java*. The region
-  picker in the lines panel switches to Surabaya, Bandung or Yogyakarta, each
-  headed with its own Commuter Line name and listing only its published lines.
-- **The lines panel groups routes by family**: Commuter, Intercity, Local,
+- **All Java** is the default view. The view picker beside the title, and the
+  region buttons at the top of the Lines tab, switch to Surabaya, Bandung or
+  Yogyakarta, each listing only its published lines.
+- **The Lines tab groups routes by family**: Commuter, Intercity, Local,
   Airport and Freight, each foldable, with a colour dot, name and run count per
   line. The Commuter Line routes are listed under Commuter by the name they ride
   under, although the register files most of the regional ones (and Merak) as
@@ -62,7 +62,7 @@ bundle is 2.55 MB raw and about 0.55 MB gzipped, as GitHub Pages serves it.
   Commuter always starts open, any other group with more than twelve lines
   starts folded, and a fold you make is remembered per view.
 - **FAKULTATIF runs are hidden by default.** They are paths GAPEKA reserves so a
-  train may run on days the document does not name. A toggle in the lines panel
+  train may run on days the document does not name. A switch at the foot of the Lines tab
   shows them; a line you switched off stays off when they come on.
 - **A pass is never a call.** An express runs through the stations it passes
   without braking, and they appear neither on the station's departures board nor
@@ -101,43 +101,49 @@ bundle is 2.55 MB raw and about 0.55 MB gzipped, as GitHub Pages serves it.
 | `src/map/stationLayer.ts` | Station dots and labels, ranked junction, terminus or other |
 | `src/map/trainLayer.ts` | A three.js custom layer: the whole fleet as one `InstancedMesh`, one draw call |
 | `src/map/daylight.ts` | Time of day as a single wash over the view: blue at night, warm at either end of the day |
-| `src/ui/cab.ts` | The two headlights: one shows the lines panel, one folds the cab away so the map has the window |
+| `src/ui/shell.ts` | The sidebar's tabs, folding it to a rail, focus mode, the phone's bottom sheet, the map controls |
 | `src/ui/view.ts` | What the viewer has chosen: region, lines, FAKULTATIF; every layer asks it |
-| `src/ui/linePanel.ts` | Region switcher, the line families and the FAKULTATIF toggle |
+| `src/ui/linePanel.ts` | The Lines tab: region switcher, filter, the line families and the FAKULTATIF switch |
 | `src/ui/tooltip.ts` | The hover card over a train: line, service, last stop and next |
-| `src/ui/` | Header clock, train detail card, station departures board |
+| `src/ui/` | Clock and time controls (`hud.ts`), the Train tab, the Station tab's departures board, icons |
 
-### The shell is a train front
+### The layout: one docked timetable sidebar
 
-The page is drawn as the front of a commuter train: a destination board across the
-top with the view's name centred on it like a headboard, a windscreen that holds the
-map, and an apron below carrying the controls between two headlights. The left
-headlight shows and hides the lines panel; the right one folds the cab away so the
-map has the whole window, with a small button in the corner to bring it back. It
-does not ask the browser for fullscreen: the point is to get the chrome out of the
-way, and a real fullscreen request can be refused, can hang behind a prompt, or -
-inside an embedded frame - never settle at all.
+The layout follows version 2 of the design prototype, "Every Train on Java 2".
+One sidebar down the left holds the clock and train count, the time controls
+(play/pause, 1x-300x, Now, and a 24-hour scrubber), and three tabs: **Lines**
+(region, a filter field, the line families with an eye toggle per line, and the
+FAKULTATIF switch pinned at its foot), **Train** (the selected run's next stop,
+progress and route diagram) and **Station** (the departures board). The map
+takes the rest of the width, with zoom, reset, time-of-day shading and focus
+mode in its corner.
 
-The body is a carriage red, `oklch(50.5% 0.18 27)` (`#b52323`), against a warm
-off-white face.
-Colour is declared in OKLCH so the lightness steps read evenly, and every neutral is
-tinted a few thousandths toward that same hue so the greys sit with the red rather
-than beside it. Every surface is one flat colour: no gradients, no glows, no blur,
-no drop shadows. Depth is a step in lightness and separation is a hairline, which is
-what keeps the panels sitting on the map rather than hovering over it.
+The sidebar folds to a rail, and the time controls then float at the foot of
+the map. Focus mode (`F`, or the corner button; `Esc` leaves it) hides
+everything but the map. It does not ask the browser for fullscreen: a real
+fullscreen request can be refused, can hang behind a prompt, or - inside an
+embedded frame - never settle at all. On a phone the tabs sit in a bottom sheet
+(peek, half, full: tap or drag its handle) over a time bar pinned to the foot of
+the screen. In every state, focus mode included, the screen says that positions
+are scheduled, not live GPS.
 
-Type is Rubik throughout, whose rounded corners and open counters read soft without
-turning cute, with JetBrains Mono for times and distances, where columns have to
-line up. Four radii (6, 10, 18, pill) cover every corner in the app.
+The basemap is a light "paper timetable": warm off-white land (`#f4f3ef`) on a
+grey-blue sea (`#d7dee6`). Panels are flat white and light grey, separated by
+1 px hairlines; only what floats over the map carries a shadow. KAI red
+(`#b52323`) is kept for the app mark and a selected train's service class. Type
+is Rubik throughout, with JetBrains Mono for times and distances, where columns
+have to line up. Four radii (6, 10, 18, pill) cover every corner.
 
 The map follows Mini Tokyo 3D: a near-monochrome basemap so the only saturated
 colour on screen belongs to the railway, line colours carried from the track to the
-trains to the panel headers, a hover card over each train, and a selected train's
+trains to the panels, a hover card over each train, and a selected train's
 whole run drawn as a route diagram rather than a table. Time of day washes over the
 whole view - deep blue through the night, a little warmth at dawn and dusk, nothing
-at midday - so a 03:00 run reads differently from a midday one. Following a train
-eases the camera onto it and then circles it at about one turn every four minutes;
-both the ease and the circling are dropped under `prefers-reduced-motion`.
+at midday - so a 03:00 run reads differently from a midday one; the moon button
+turns the wash off. Following a train eases the camera onto it and then circles it
+at about one turn every four minutes. Under `prefers-reduced-motion` the camera
+cuts instead of easing, does not circle, and the trains step once a second
+instead of gliding.
 
 ### How trains move
 

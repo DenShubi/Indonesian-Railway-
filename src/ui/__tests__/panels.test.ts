@@ -15,6 +15,12 @@ function board(html: string): string[] {
   return [...html.matchAll(/data-trip="([^"]*)"/g)].map((m) => m[1]);
 }
 
+/** A board's count of the stops made there in a day. */
+function stopsADay(n: number): string {
+  if (n === 0) return 'No train stops here';
+  return n === 1 ? '1 stop a day' : `${n} stops a day`;
+}
+
 /** How many times are marked estimated. */
 function marks(html: string): number {
   return html.split('≈&nbsp;').length - 1;
@@ -39,14 +45,14 @@ describe('the tooltip', () => {
     const state = trainAt(b.trips[0], assembleShape(b, b.trips[0]), 0)!;
     expect(state.dwelling).toBe(true);
     const html = tooltipMarkup(b, state);
-    expect(html).toContain('Next stop:</span> Delta');
+    expect(html).toContain('<span class="tip-k">Next stop</span><span>Delta</span>');
     expect(html).not.toContain('Bravo');
   });
 
   it('names a local\'s next stop as the next keyframe', () => {
     const b = bundleOf([LOCAL()]);
     const state = trainAt(b.trips[0], assembleShape(b, b.trips[0]), 630)!;
-    expect(tooltipMarkup(b, state)).toContain('Next stop:</span> Charlie');
+    expect(tooltipMarkup(b, state)).toContain('<span class="tip-k">Next stop</span><span>Charlie</span>');
   });
 
   it("marks the previous stop's time when it is estimated", () => {
@@ -54,8 +60,8 @@ describe('the tooltip', () => {
     const b = bundleOf([LOCAL()]);
     const state = trainAt(b.trips[0], assembleShape(b, b.trips[0]), 1500)!;
     const html = tooltipMarkup(b, state);
-    expect(html).toContain('Previous stop:</span> Charlie <span class="muted">≈&nbsp;00:22</span>');
-    expect(html).toContain('Next stop:</span> Delta <span>00:32</span>');
+    expect(html).toContain('<span class="tip-k">Last stop</span><span>Charlie</span><span class="muted">≈&nbsp;00:22</span>');
+    expect(html).toContain('<span class="tip-k">Next stop</span><span>Delta</span><span>00:32</span>');
   });
 
   it('badges a run with its own category and marks an estimated time', () => {
@@ -64,10 +70,10 @@ describe('the tooltip', () => {
     const html = tooltipMarkup(b, state);
     expect(html).toContain('<span class="badge">Barang</span>');
     expect(html).not.toContain('Commuter');
-    expect(html).toContain('Charlie <span class="muted">≈&nbsp;00:21</span>');
+    expect(html).toContain('<span>Charlie</span><span class="muted">≈&nbsp;00:21</span>');
     // Under way to Charlie, too.
     const moving = trainAt(b.trips[0], assembleShape(b, b.trips[0]), 700)!;
-    expect(tooltipMarkup(b, moving)).toContain('Next stop:</span> Charlie <span class="muted">≈&nbsp;00:21</span>');
+    expect(tooltipMarkup(b, moving)).toContain('<span class="tip-k">Next stop</span><span>Charlie</span><span class="muted">≈&nbsp;00:21</span>');
   });
 });
 
@@ -125,7 +131,8 @@ describe('the train panel', () => {
     // Under way from Bravo, the next stop is Charlie, whose time is estimated:
     // the status line says so too.
     const moving = renderTrainPanel(buildNetwork(b), trainAt(local, assembleShape(b, local), 700)!, 700, false);
-    expect(moving).toMatch(/Next stop <strong>Charlie<\/strong> <span class="muted"><span class="muted">≈&nbsp;00:21<\/span>/);
+    expect(moving).toContain('<span class="overline">Next stop</span>');
+    expect(moving).toMatch(/<strong>Charlie<\/strong> <span class="t"><span class="muted">≈&nbsp;00:21<\/span>/);
   });
 
   it('puts no mark and no explanation on a run whose times are all printed', () => {
@@ -156,7 +163,7 @@ describe('the departures board', () => {
 
   it('leaves out FAKULTATIF runs, as the map does, unless they are shown', () => {
     expect(board(renderStationPanel(net, 'B', 0))).toEqual(['2']);
-    expect(renderStationPanel(net, 'B', 0)).toContain('1 scheduled calls per day');
+    expect(renderStationPanel(net, 'B', 0)).toContain('1 stop a day');
     expect(board(renderStationPanel(net, 'B', 0, (t) => isShown(t, { fakultatif: true })))).toEqual(['2', 'F2']);
   });
 
@@ -167,7 +174,7 @@ describe('the departures board', () => {
     for (const [code, calls] of real.callsByStop) {
       const html = renderStationPanel(real, code, 0);
       const listed = new Set(board(html));
-      expect(html).toContain(`${calls.filter((call) => !call.trip.f).length} scheduled calls per day`);
+      expect(html).toContain(stopsADay(calls.filter((call) => !call.trip.f).length));
       for (const call of calls) {
         if (call.trip.f) {
           hidden += 1;
@@ -208,7 +215,7 @@ describe('the departures board', () => {
 
     it('lists the next ten', () => {
       expect(board(html)).toEqual(['L0', 'L1', 'L2', 'L3', 'L4', 'L5', 'L6', 'L7', 'L8', 'L9']);
-      expect(html).toContain('12 scheduled calls per day');
+      expect(html).toContain('12 stops a day');
     });
 
     it('explains the estimate mark only when a listed time carries it', () => {

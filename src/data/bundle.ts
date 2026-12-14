@@ -173,10 +173,44 @@ export function segmentStation(end: string): StopCode {
   return at < 0 ? end : end.slice(0, at);
 }
 
-export async function loadBundle(url: string): Promise<Bundle> {
+/**
+ * Fetch and check the bundle. `progress`, where given, hears the bytes read so
+ * far and the size to expect: the response's Content-Length where it is the
+ * size of what is read, or null where it is not (a compressed response
+ * declares its compressed size).
+ */
+export async function loadBundle(
+  url: string,
+  progress?: (received: number, total: number | null) => void,
+): Promise<Bundle> {
   const res = await fetch(url, { cache: 'no-cache' });
   if (!res.ok) throw new Error(`could not load ${url}: HTTP ${res.status}`);
-  const bundle = (await res.json()) as Bundle;
+  let text: string;
+  if (progress && res.body) {
+    const declared = Number(res.headers.get('content-length'));
+    const encoded = Boolean(res.headers.get('content-encoding'));
+    const total = declared > 0 && !encoded ? declared : null;
+    const reader = res.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let received = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value);
+      received += value.length;
+      progress(received, total);
+    }
+    const bytes = new Uint8Array(received);
+    let at = 0;
+    for (const chunk of chunks) {
+      bytes.set(chunk, at);
+      at += chunk.length;
+    }
+    text = new TextDecoder().decode(bytes);
+  } else {
+    text = await res.text();
+  }
+  const bundle = JSON.parse(text) as Bundle;
   validate(bundle);
   return bundle;
 }
