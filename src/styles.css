@@ -381,8 +381,7 @@ button {
 }
 
 .sb-title-row,
-.sb-clock-row,
-.sb-note {
+.sb-clock-row {
   flex: none;
   pointer-events: auto;
   border: 1px solid var(--border);
@@ -418,18 +417,6 @@ button {
   color: var(--muted);
 }
 
-.sb-note {
-  order: 2;
-  display: flex;
-  align-items: center;
-  gap: var(--s2);
-  height: 32px;
-  padding: 0 var(--s3);
-  border-radius: var(--r-pill);
-  font: 400 12px/18px var(--ui);
-  color: var(--muted);
-}
-
 .sb-clock-row {
   order: 3;
   display: flex;
@@ -459,20 +446,6 @@ button {
 
 .sb-count {
   color: var(--text);
-}
-
-/* Where the bar has no room for the caveat between the title and the clock,
-   it drops beneath the clock; the panels on the right start below it. */
-@media (max-width: 1180px) {
-  .sb-note {
-    position: absolute;
-    top: 52px;
-    right: 0;
-  }
-
-  .app {
-    --right-top: 116px;
-  }
 }
 
 /* ---------- the time bar ---------- */
@@ -607,7 +580,7 @@ button {
 
 #panel-train,
 #panel-station {
-  top: var(--right-top, 76px);
+  top: 76px;
   right: var(--s4);
   width: 376px;
 }
@@ -1192,7 +1165,9 @@ button {
 .board-head,
 .board-row {
   display: grid;
-  grid-template-columns: 48px minmax(0, 1.25fr) minmax(0, 1fr) 48px;
+  /* The wait column fits the longest wait, "23 h 59 min" in the 11 px mono;
+     every row is its own grid, so the widths are fixed to keep them aligned. */
+  grid-template-columns: 44px minmax(0, 1.25fr) minmax(0, 1fr) 74px;
   align-items: center;
   column-gap: var(--s3);
   padding: 0 var(--s4);
@@ -1307,8 +1282,7 @@ button {
   font-variant-numeric: tabular-nums;
 }
 
-.status-count,
-.status-note {
+.status-count {
   color: var(--muted);
 }
 
@@ -1387,27 +1361,22 @@ button {
   display: none;
 }
 
+/* The credits: one small line along the foot of the map, in the 16 px strip
+   under the panels and the time bar, focus mode included. */
 .attribution {
   position: absolute;
   z-index: 5;
-  /* In the 16 px between the top bar and the panels. */
-  top: 62px;
   right: var(--s4);
-  max-width: calc(100% - var(--left-gap) - 32px);
+  bottom: 2px;
+  max-width: calc(100% - 32px);
+  margin: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   text-align: right;
-  font: 400 11px/14px var(--ui);
+  font: 400 10px/12px var(--ui);
   color: var(--muted);
   text-shadow: 0 0 3px var(--bg), 0 0 3px var(--bg);
-}
-
-/* Under the caveat where that has dropped beneath the clock. */
-@media (max-width: 1180px) {
-  .attribution {
-    top: 108px;
-  }
 }
 
 .attribution a {
@@ -1541,11 +1510,6 @@ button {
 .loading-pct {
   font-family: var(--mono);
   color: var(--text);
-}
-
-.loading-foot {
-  font: 400 11px/14px var(--ui);
-  color: var(--muted);
 }
 
 .loading-card.is-error .loading-title {
@@ -1753,25 +1717,8 @@ button {
     color: var(--muted);
   }
 
-  .status-pill {
-    display: flex;
-    top: 68px;
-    left: var(--s3);
-    height: 26px;
-  }
-
-  .status-clock,
-  .status-count {
-    display: none;
-  }
-
-  .status-note {
-    padding-left: 0 !important;
-    border-left: 0 !important;
-  }
-
   .follow-pill {
-    top: 100px;
+    top: 72px;
   }
 
   /* One line, just above the sheet, wherever the sheet is. */
@@ -1819,7 +1766,10 @@ button {
     overflow: hidden;
   }
 
+  /* By id as well: the desktop places each panel by id, and a class alone
+     would lose to that, leaving the lines 318 px wide inside the sheet. */
   .tabpanel,
+  #panel-lines,
   #panel-train,
   #panel-station {
     inset: 0;
@@ -1930,6 +1880,11 @@ button {
   .app.is-focus .sidebar,
   .app.is-focus .topbar {
     display: none;
+  }
+
+  /* With the sheet and the time bar hidden, the credits go to the foot. */
+  .app.is-focus .attribution {
+    bottom: 2px;
   }
 
   .loading-card {

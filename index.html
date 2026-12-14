@@ -23,7 +23,7 @@
 </head>
 <body>
   <!-- Version 1 of the design, in both themes: panels float over a full-window
-       map. A top bar carries the title and view, the caveat and the clock; the
+       map. A top bar carries the title and view, and the clock; the
        lines panel sits on the left, a train's or a station's panel on the right,
        and the time bar between them. The lines panel folds to a chip, and focus
        mode hides everything but the map. On a phone the panels share one bottom
@@ -47,7 +47,6 @@
             <span class="sb-zone">WIB</span>
             <span class="sb-running"><span class="live-dot" aria-hidden="true"></span><span class="sb-count js-count">Loading&hellip;</span></span>
           </div>
-          <p class="sb-note"><span data-icon="info" aria-hidden="true"></span>Scheduled positions, not live GPS</p>
         </header>
 
         <section id="timebar" class="timebar" aria-label="Time of day">
@@ -101,12 +100,10 @@
         <button class="icon-btn icon-btn-quiet" type="button" data-sheet-cycle aria-label="Open the lines" data-icon="menu"></button>
       </div>
 
-      <!-- The clock and the caveat, while the sidebar is folded or hidden. The
-           caveat is on screen in every state. -->
+      <!-- The clock, in focus mode, when the top bar is hidden. -->
       <div class="status-pill">
         <span class="status-clock js-clock">--:--:--</span>
         <span class="status-count"><span class="live-dot" aria-hidden="true"></span><span class="js-count"></span></span>
-        <span class="status-note">Scheduled positions, not live GPS</span>
       </div>
 
       <div id="follow-pill" class="float-pill follow-pill" hidden></div>
@@ -148,7 +145,6 @@
         <p class="loading-meta">GAPEKA 2026, valid from 1 December 2026</p>
         <div class="loading-bar"><span></span></div>
         <div class="loading-row"><span class="loading-step">Downloading the timetable&hellip;</span><span class="loading-pct">0%</span></div>
-        <p class="loading-foot">Train positions are worked out from the timetable, not live GPS.</p>
       </div>
     </main>
   </div>

@@ -111,8 +111,7 @@ bundle is 2.55 MB raw and about 0.55 MB gzipped, as GitHub Pages serves it.
 
 The layout is version 1 of the design prototype, in both themes. The map fills
 the window. A top bar carries the title and view picker on the left, and on the
-right the caveat that positions are scheduled, not live GPS, and a mono clock
-with the train count and a red live dot. The **Lines** panel floats on the left
+right a mono clock with the train count and a red live dot. The **Lines** panel floats on the left
 (region, a filter field, the line families with an eye toggle per line, and the
 FAKULTATIF switch pinned at its foot) and folds to a chip. Choosing a train or a
 station opens its panel on the right: the train's next stop, progress and route
@@ -121,14 +120,13 @@ diagram, or the station's departures board. The time controls (play/pause,
 panels, with zoom, reset, dark mode and focus mode in the map's corner.
 
 Below 1200 px wide there is no room for both panels, so a train's or station's
-panel takes the lines panel's place until it is closed; below 1180 px the caveat
-drops beneath the clock. Focus mode (`F`, or the corner button; `Esc` leaves it)
-hides everything but the map. It does not ask the browser for fullscreen: a real
+panel takes the lines panel's place until it is closed. Focus mode (`F`, or the corner button; `Esc` leaves it)
+hides everything but the map and a small clock. It does not ask the browser for fullscreen: a real
 fullscreen request can be refused, can hang behind a prompt, or - inside an
 embedded frame - never settle at all. On a phone the panels take turns in a
 bottom sheet (peek, half, full: tap or drag its handle) over a time bar pinned
-to the foot of the screen. In every state, focus mode included, the screen says
-that positions are scheduled, not live GPS.
+to the foot of the screen. The map's credits run along its bottom edge in small
+type.
 
 In light mode the basemap is a "paper timetable": warm off-white land
 (`#f4f3ef`) on a grey-blue sea (`#d7dee6`), with flat white panels edged by 1 px
